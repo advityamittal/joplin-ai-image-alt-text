@@ -7,11 +7,11 @@ import type { JoplinApi, NoteEntity, ResourceEntity } from './joplin.d.ts';
 import { findResourceImages, needsAltText, type ImageRef } from './core/markdownImages.ts';
 import { isSupportedImage, prepareImage, type PreparedImage } from './image.ts';
 import { readSettings, settingsProblems, SETTING_KEYS, type Settings } from './settings.ts';
-import { checkConnection, VisionError, type VisionOptions } from './vision.ts';
+import { checkConnection, ollamaAnswers, OLLAMA_HOWTO, VisionError, type VisionOptions } from './vision.ts';
 import { descriptionStepReady, modelDescriber, NoteChangedError, proposeAltTexts, writeAltTexts, type Describer, type Proposal } from './describe.ts';
 import { reviewLive } from './preview.ts';
 import { notify } from './progress.ts';
-import { expectationLine, recordImageSeconds } from './warmup.ts';
+import { expectationLine, recordImageSeconds, startWarmUp, warmState } from './warmup.ts';
 import { isLockedNote, LOCKED_NOTE_MESSAGE } from './locked.ts';
 import { isTrashed, TRASHED_NOTE_MESSAGE } from './trash.ts';
 
@@ -106,6 +106,16 @@ export async function runDescribeNote(api: JoplinApi, deps: RunDeps = {}): Promi
 				`The description step (src/core/altText.ts) failed its self-check, so no image was sent.${skips}`,
 			settings, note, plan, prepared,
 		};
+	}
+
+	// v0.22.0: the start-up load already found Ollama down, so check (~1 s) before opening anything and say
+	// so at once, instead of a ~2 s wait and an error in a dialog. If Ollama came back since, start loading
+	// the model again and go on.
+	if (!deps.describer && settings.provider === 'ollama' && warmState().status === 'failed') {
+		if (!(await ollamaAnswers(settings, deps.visionOptions))) {
+			return { settings, note, plan, message: `AI Alt Text: Ollama isn't answering at ${settings.endpoint}, so nothing was sent and nothing changed.\n\n${OLLAMA_HOWTO}` };
+		}
+		void startWarmUp(api, deps.visionOptions);
 	}
 
 	const describer = deps.describer ?? modelDescriber(settings, deps.visionOptions);

@@ -34,7 +34,7 @@ test('the description step is written: the real command asks the model (none run
 	assert.equal(descriptionStepReady(), true);
 	const { api, state } = setup(`![](:/${A})`, { settings: { ...ready, 'aiAltText.endpoint': 'http://127.0.0.1:9' } });
 	const r = await runDescribeNote(api, { visionOptions: { retries: 0, timeoutMs: 2_000 } });
-	assert.match(r.message, /^No alt text was proposed for "Trip <notes>", so nothing changed\.\n- Could not reach Ollama at http:\/\/127\.0\.0\.1:9\. Is Ollama running\?$/);
+	assert.match(r.message, /^No alt text was proposed for "Trip <notes>", so nothing changed\.\n- Could not reach Ollama at http:\/\/127\.0\.0\.1:9\. Is Ollama running\? Open the Ollama app \(or run "ollama serve" in a terminal\), then try again\. Not installed\? Get it at ollama\.com\./);
 	// v0.20.0: the dialog opened at once ("Describing..."), then showed the reason with a Close button,
 	// so the command doesn't repeat it in a message box.
 	assert.equal(r.shown, true);
@@ -186,12 +186,12 @@ test('v0.20.0: Cancel while the model is still working writes nothing and shows 
 	assert.match(state.dialogs.html[0], /Describing 1 image/);
 });
 
-test('v0.20.0: the dialog is sized 90vw x 80vh where Joplin has setFitToContent, and still works without it', async () => {
+test('v0.22.0: the dialog fits its content while working, and is 90vw x 80vh only for the preview; works without setFitToContent', async () => {
 	const calls: unknown[] = [];
-	const { api } = setup(`![](:/${A})`);
+	const { api } = setup(`![](:/${A})`, { dialogResponse: { id: SAVE, formData: { [FORM]: { 'accept-0': 'on', 'alt-0': 'x' } } } });
 	(api.views.dialogs as any).setFitToContent = async (h: string, v: boolean) => { calls.push([h, v]); return v; };
 	await runDescribeNote(api, { describer: echo });
-	assert.deepEqual(calls, [['dialog:aiAltTextPreview', false]]);
+	assert.deepEqual(calls, [['dialog:aiAltTextPreview', true], ['dialog:aiAltTextPreview', false]]);
 	const other = setup(`![](:/${A})`).api;
 	(other.views.dialogs as any).setFitToContent = async () => { throw new Error('Not supported'); };
 	assert.match((await runDescribeNote(other, { describer: echo })).message, /Cancelled/);

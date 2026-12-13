@@ -1,4 +1,5 @@
 // Notebook / all-notes batch with a stand-in describer and the in-memory Joplin (no model).
+import { OLLAMA_HOWTO } from './vision.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeJoplin, type FakeNote } from './fakeJoplin.ts';
@@ -55,7 +56,7 @@ test('scanNotes keeps only notes with images that need alt text', async () => {
 test('with the real description step and no model running, the batch is refused before the scan and changes nothing', async () => {
 	const { api, state } = notebook(trips(), { settings: { ...ready, 'aiAltText.endpoint': 'http://127.0.0.1:9' } });
 	const r = await runDescribeMany(api, undefined, { visionOptions: { retries: 0, timeoutMs: 2_000 } });
-	assert.equal(r.message, 'AI Alt Text: Could not reach Ollama at http://127.0.0.1:9. Is Ollama running?');
+	assert.equal(r.message, `AI Alt Text: Could not reach Ollama at http://127.0.0.1:9. Is Ollama running? ${OLLAMA_HOWTO}`);
 	assert.equal(r.stoppedAt, undefined);
 	assert.equal(r.scanned, 0);
 	assert.equal(state.listCalls.length, 0); // no note was listed or read

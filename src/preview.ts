@@ -51,7 +51,7 @@ export function previewHtml(noteTitle: string, proposals: Proposal[], maxChars: 
 /** What the dialog shows while the images are shrunk and the model answers (v0.20.0; elapsed time and expectation v0.21.0). */
 export function workingHtml(noteTitle: string, images: number, model: string, elapsedSeconds = 0, expectation = ''): string {
 	const elapsed = elapsedSeconds > 0 ? ` <span style="opacity:.75">${Math.round(elapsedSeconds)} s</span>` : '';
-	return `<div style="min-width:min(560px,85vw)"><h3>Alt text for ${escapeHtml(noteTitle)}</h3>` +
+	return `<div style="max-width:520px"><h3>Alt text for ${escapeHtml(noteTitle)}</h3>` +
 		`<p>Describing ${images} image(s) with <b>${escapeHtml(model)}</b>...${elapsed}</p>` +
 		(expectation ? `<p>${escapeHtml(expectation)}</p>` : '') +
 		`<p><small>The proposals appear here when they are ready. Nothing changes until you press Save.</small></p></div>`;
@@ -59,7 +59,7 @@ export function workingHtml(noteTitle: string, images: number, model: string, el
 
 /** The dialog when no image got a proposal: the reasons, and one button to close it (v0.20.0). */
 export function nothingHtml(noteTitle: string, reasons: string[]): string {
-	return `<div style="min-width:min(560px,85vw)"><h3>Alt text for ${escapeHtml(noteTitle)}</h3>` +
+	return `<div style="max-width:520px"><h3>Alt text for ${escapeHtml(noteTitle)}</h3>` +
 		`<p>No alt text was proposed, so nothing changed.</p><ul>${reasons.map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div>`;
 }
 
@@ -77,21 +77,28 @@ export function changesFromForm(proposals: Proposal[], formData: any): { ref: Im
 
 const handles = new WeakMap<object, string>();
 
+/**
+ * Dialog size. v0.20.0 made it 90vw x 80vh (setFitToContent false) because the fit-to-content dialog came
+ * out ~340 px wide on Joplin 3.7.24 macOS and hid the proposal. v0.22.0: that size only for the preview;
+ * the "Describing..." and error views fit their content again (a one-line error in a 90% box looked empty).
+ * setFitToContent is in Joplin's plugin API (JoplinViewsDialogs.ts, laurent22/joplin 24c86e8); a Joplin
+ * without it keeps fit-to-content, where the stacked layout still shows the text box.
+ */
+async function sizeDialog(api: JoplinApi, handle: string, big: boolean): Promise<void> {
+	try {
+		if (typeof api.views.dialogs.setFitToContent === 'function') await api.views.dialogs.setFitToContent(handle, !big);
+	} catch {
+		/* sizing is a courtesy */
+	}
+}
+
 /** The one preview dialog, created on first use and reused (Joplin refuses a second view with the same id). */
 async function dialog(api: JoplinApi): Promise<string> {
 	let handle = handles.get(api);
 	if (!handle) {
 		handle = await api.views.dialogs.create(DIALOG_ID);
 		handles.set(api, handle);
-		// v0.20.0: a real size (90vw x 80vh) instead of fit-to-content, which came out ~340 px wide on
-		// Joplin 3.7.24 macOS. setFitToContent is in Joplin's plugin API (JoplinViewsDialogs.ts, laurent22/joplin
-		// 24c86e8: "When set to false, the dialog is set to 90vw and 80vh"); an older Joplin without it
-		// keeps fit-to-content, where the stacked layout above still shows the text box.
-		try {
-			if (typeof api.views.dialogs.setFitToContent === 'function') await api.views.dialogs.setFitToContent(handle, false);
-		} catch {
-			/* sizing is a courtesy */
-		}
+
 	}
 	return handle;
 }
@@ -113,6 +120,7 @@ export type BatchAction = 'save' | 'skip' | 'stop';
  */
 export async function reviewInBatch(api: JoplinApi, noteTitle: string, proposals: Proposal[], maxChars: number, progress: string): Promise<{ action: BatchAction; changes: { ref: ImageRef; alt: string }[] }> {
 	const handle = await dialog(api);
+	await sizeDialog(api, handle, true);
 	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars, progress));
 	await api.views.dialogs.setButtons(handle, [{ id: SAVE, title: 'Save and next' }, { id: SKIP, title: 'Skip this note' }, { id: STOP, title: 'Stop' }]);
 	const result = await api.views.dialogs.open(handle);
@@ -137,6 +145,7 @@ export type LiveReview =
  */
 export async function reviewLive(api: JoplinApi, noteTitle: string, images: number, model: string, maxChars: number, work: () => Promise<Proposal[]>, expectation = ''): Promise<LiveReview> {
 	const handle = await dialog(api);
+	await sizeDialog(api, handle, false);
 	await api.views.dialogs.setHtml(handle, workingHtml(noteTitle, images, model, 0, expectation));
 	await api.views.dialogs.setButtons(handle, [{ id: 'cancel', title: 'Cancel' }]);
 	let early: { id: string; formData?: any } | null | undefined;
@@ -164,6 +173,7 @@ export async function reviewLive(api: JoplinApi, noteTitle: string, images: numb
 		await pending;
 		return { kind: 'nothing', proposals, reasons };
 	}
+	await sizeDialog(api, handle, true);
 	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars));
 	await api.views.dialogs.setButtons(handle, [{ id: SAVE, title: 'Save' }, { id: 'cancel', title: 'Cancel' }]);
 	const result = await pending;
@@ -174,6 +184,7 @@ export async function reviewLive(api: JoplinApi, noteTitle: string, images: numb
 /** Shows the preview and returns the confirmed changes, or null if the user cancelled. */
 export async function showPreview(api: JoplinApi, noteTitle: string, proposals: Proposal[], maxChars: number): Promise<{ ref: ImageRef; alt: string }[] | null> {
 	const handle = await dialog(api);
+	await sizeDialog(api, handle, true);
 	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars));
 	await api.views.dialogs.setButtons(handle, [{ id: SAVE, title: 'Save' }, { id: 'cancel', title: 'Cancel' }]);
 	const result = await api.views.dialogs.open(handle);
