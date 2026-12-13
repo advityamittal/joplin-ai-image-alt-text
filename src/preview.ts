@@ -48,11 +48,13 @@ export function previewHtml(noteTitle: string, proposals: Proposal[], maxChars: 
 		`${rows}</form>`;
 }
 
-/** What the dialog shows while the images are shrunk and the model answers (v0.20.0). */
-export function workingHtml(noteTitle: string, images: number, model: string): string {
+/** What the dialog shows while the images are shrunk and the model answers (v0.20.0; elapsed time and expectation v0.21.0). */
+export function workingHtml(noteTitle: string, images: number, model: string, elapsedSeconds = 0, expectation = ''): string {
+	const elapsed = elapsedSeconds > 0 ? ` <span style="opacity:.75">${Math.round(elapsedSeconds)} s</span>` : '';
 	return `<div style="min-width:min(560px,85vw)"><h3>Alt text for ${escapeHtml(noteTitle)}</h3>` +
-		`<p>Describing ${images} image(s) with <b>${escapeHtml(model)}</b>...</p>` +
-		`<p><small>The proposals appear here when they are ready. The first run can take longer while the model loads. Nothing changes until you press Save.</small></p></div>`;
+		`<p>Describing ${images} image(s) with <b>${escapeHtml(model)}</b>...${elapsed}</p>` +
+		(expectation ? `<p>${escapeHtml(expectation)}</p>` : '') +
+		`<p><small>The proposals appear here when they are ready. Nothing changes until you press Save.</small></p></div>`;
 }
 
 /** The dialog when no image got a proposal: the reasons, and one button to close it (v0.20.0). */
@@ -133,13 +135,26 @@ export type LiveReview =
  * click and the preview, and the info toast did not show either. Cancel while working: the model's
  * answer is thrown away and nothing is written.
  */
-export async function reviewLive(api: JoplinApi, noteTitle: string, images: number, model: string, maxChars: number, work: () => Promise<Proposal[]>): Promise<LiveReview> {
+export async function reviewLive(api: JoplinApi, noteTitle: string, images: number, model: string, maxChars: number, work: () => Promise<Proposal[]>, expectation = ''): Promise<LiveReview> {
 	const handle = await dialog(api);
-	await api.views.dialogs.setHtml(handle, workingHtml(noteTitle, images, model));
+	await api.views.dialogs.setHtml(handle, workingHtml(noteTitle, images, model, 0, expectation));
 	await api.views.dialogs.setButtons(handle, [{ id: 'cancel', title: 'Cancel' }]);
 	let early: { id: string; formData?: any } | null | undefined;
 	const pending = api.views.dialogs.open(handle).then(r => { early = r ?? null; return r; });
-	const proposals = await work();
+	// v0.21.0: a running clock, so a long wait reads as "working", not "stuck" (user feedback, 2026-12-13).
+	const started = Date.now();
+	let done = false;
+	const tick = setInterval(() => {
+		if (done || early !== undefined) return;
+		void api.views.dialogs.setHtml(handle, workingHtml(noteTitle, images, model, (Date.now() - started) / 1000, expectation)).catch(() => undefined);
+	}, 1000);
+	let proposals: Proposal[];
+	try {
+		proposals = await work();
+	} finally {
+		done = true;
+		clearInterval(tick);
+	}
 	await Promise.resolve();
 	if (early !== undefined && early?.id !== SAVE) return { kind: 'cancelled', proposals };
 	if (!proposals.some(p => p.alt)) {

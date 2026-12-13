@@ -77,7 +77,7 @@ test('the plugin registers its settings, command and menus, and the command repo
 	await import('./index.ts');
 	await state.onStart!();
 	assert.deepEqual(state.registered.sections, ['aiAltText']);
-	assert.equal(state.registered.settings.length, 8);
+	assert.equal(state.registered.settings.length, 10); // v0.21.0: + preloadOnStart, keepLoadedMinutes
 	assert.deepEqual(state.registered.menuItems.map(m => [m[1], m[2]]), [
 		[COMMAND, 'tools'], [NOTEBOOK_COMMAND, 'tools'], [ALL_NOTES_COMMAND, 'tools'], [CHECK_COMMAND, 'tools'], [COMMAND, 'note'], [NOTEBOOK_COMMAND, 'folderContextMenu'],
 	]);

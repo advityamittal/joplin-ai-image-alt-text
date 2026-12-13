@@ -11,6 +11,7 @@ import { checkConnection, VisionError, type VisionOptions } from './vision.ts';
 import { descriptionStepReady, modelDescriber, NoteChangedError, proposeAltTexts, writeAltTexts, type Describer, type Proposal } from './describe.ts';
 import { reviewLive } from './preview.ts';
 import { notify } from './progress.ts';
+import { expectationLine, recordImageSeconds } from './warmup.ts';
 import { isLockedNote, LOCKED_NOTE_MESSAGE } from './locked.ts';
 import { isTrashed, TRASHED_NOTE_MESSAGE } from './trash.ts';
 
@@ -111,10 +112,13 @@ export async function runDescribeNote(api: JoplinApi, deps: RunDeps = {}): Promi
 	const prepared: PreparedImage[] = [];
 	await notify(api, `AI Alt Text: describing ${unique.size} image(s) in "${note.title}" with ${settings.model}...`);
 	// v0.20.0: the dialog opens before the images are shrunk and the model is asked (reviewLive).
+	const started = Date.now();
 	const review = await reviewLive(api, note.title, unique.size, settings.model, settings.maxChars, async () => {
 		for (const resource of unique.values()) prepared.push(await prepareImage(api, resource, settings.maxImageSide));
-		return proposeAltTexts(note, plan, prepared, settings, describer);
-	});
+		const out = await proposeAltTexts(note, plan, prepared, settings, describer);
+		if (out.some(p => p.alt)) recordImageSeconds((Date.now() - started) / 1000 / unique.size);
+		return out;
+	}, expectationLine(settings.model, unique.size));
 	const proposals = review.proposals;
 	const base = { settings, note, plan, prepared, proposals };
 	if (review.kind === 'nothing') {
