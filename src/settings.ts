@@ -17,6 +17,8 @@ export interface Settings {
 	maxChars: number;
 	language: string;
 	maxImageSide: number;
+	preloadOnStart: boolean;
+	keepLoadedMinutes: number;
 }
 
 export const DEFAULT_ENDPOINT: Record<Provider, string> = {
@@ -65,6 +67,17 @@ export const SETTING_ITEMS: Record<string, SettingItem> = {
 	},
 };
 
+// v0.21.0 (user request, 2026-12-13). Measured on his M3: a cold Ollama load took ~33 s; a loaded model ~8 s per image.
+SETTING_ITEMS[key('preloadOnStart')] = {
+	value: true, type: 3, public: true, section: SECTION,
+	label: 'Load the model when Joplin starts (Ollama)',
+	description: 'So the first description is fast. The model then uses its memory (about 3 GB for a 3B model) until Ollama unloads it.',
+};
+SETTING_ITEMS[key('keepLoadedMinutes')] = {
+	value: 30, type: 1, public: true, section: SECTION, advanced: true, minimum: 0, maximum: 1440,
+	label: 'Keep the model loaded for this many minutes after use (Ollama; 0 = unload at once)',
+};
+
 export const SETTING_KEYS = Object.keys(SETTING_ITEMS);
 
 /** Settings from Joplin's raw values, with defaults filled in and numbers clamped. */
@@ -81,6 +94,8 @@ export function readSettings(raw: Record<string, unknown>): Settings {
 		maxChars: clampInt(get('maxChars'), 40, 1000, 250),
 		language: String(get('language') ?? '').trim() || 'en',
 		maxImageSide: clampInt(get('maxImageSide'), 256, 4096, 1024),
+		preloadOnStart: get('preloadOnStart') !== false,
+		keepLoadedMinutes: clampInt(get('keepLoadedMinutes'), 0, 1440, 30),
 	};
 }
 

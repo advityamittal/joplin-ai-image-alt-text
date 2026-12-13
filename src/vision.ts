@@ -60,6 +60,9 @@ export function buildRequest(s: Settings, req: VisionRequest, maxTokens = DEFAUL
 					{ role: 'user', content: req.user, images: [req.imageBase64Jpeg] },
 				],
 				options: { num_predict: maxTokens },
+				// v0.21.0: Ollama unloads a model 5 min after its last use by default; reloading took ~33 s on
+				// a MacBook Air M3. Keep it loaded for the user's setting instead (Ollama API: keep_alive, e.g. "30m").
+				keep_alive: `${s.keepLoadedMinutes ?? 30}m`,
 			}),
 		};
 	}
@@ -109,6 +112,25 @@ export async function describeImage(s: Settings, req: VisionRequest, opts: Visio
 	}
 	const json = await send(s, buildRequest(s, req, opts.maxTokens ?? DEFAULTS.maxTokens), opts);
 	return parseReply(s.provider, json);
+}
+
+/**
+ * v0.21.0: loads the Ollama model into memory without describing anything, so the first real image
+ * doesn't wait for the load. Ollama loads a model on a /api/generate request with no prompt and
+ * keeps it for `keep_alive` (Ollama API docs, "Load a model"). Only for Ollama, only when the
+ * settings would allow a real request (local endpoint, or remote allowed). Returns the seconds it
+ * took; throws VisionError like any other call.
+ */
+export async function warmUp(s: Settings, opts: VisionOptions = {}): Promise<number> {
+	const problems = settingsProblems(s);
+	if (problems.length) throw new VisionError('config', problems.join(' '));
+	if (s.provider !== 'ollama') throw new VisionError('config', 'Loading the model ahead of time is only for Ollama.');
+	const t0 = Date.now();
+	await send(s, {
+		url: `${s.endpoint}/api/generate`, method: 'POST', headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ model: s.model, keep_alive: `${s.keepLoadedMinutes}m` }),
+	}, { ...opts, retries: 0, timeoutMs: opts.timeoutMs ?? 300_000 });
+	return (Date.now() - t0) / 1000;
 }
 
 /** Checks the endpoint answers and the chosen model is there. Returns a line for the user. */

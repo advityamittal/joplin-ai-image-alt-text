@@ -6,6 +6,7 @@ import { SECTION, SETTING_ITEMS } from './settings.ts';
 import { ALL_NOTES_COMMAND, NOTEBOOK_COMMAND, runDescribeMany } from './batch.ts';
 import { SEARCH_CHECK_COMMAND, runSearchCheckCommand } from './searchCheck.ts';
 import { EXPORT_EVAL_SET_COMMAND, runExportEvalSetCommand } from './evalSet.ts';
+import { startWarmUp } from './warmup.ts';
 
 declare const joplin: JoplinApi;
 
@@ -84,6 +85,15 @@ joplin.plugins.register({
 		await joplin.views.menuItems.create('aiAltTextCheckMenu', CHECK_COMMAND, 'tools');
 		await joplin.views.menuItems.create('aiAltTextNoteMenu', COMMAND, 'note');
 		await joplin.views.menuItems.create('aiAltTextFolderMenu', NOTEBOOK_COMMAND, 'folderContextMenu');
+		// v0.21.0: load the model in the background as soon as Joplin starts, and again when the model
+		// or endpoint changes, so the first description doesn't wait ~30 s for Ollama to load it.
+		// Never blocks start-up, never shows an error: a real run reports problems itself.
+		void startWarmUp(joplin);
+		if (typeof joplin.settings.onChange === 'function') {
+			await joplin.settings.onChange(event => {
+				if (event.keys.some(k => /^aiAltText\.(provider|endpoint|model|preloadOnStart|keepLoadedMinutes|allowRemote)$/.test(k))) void startWarmUp(joplin);
+			});
+		}
 	},
 });
 

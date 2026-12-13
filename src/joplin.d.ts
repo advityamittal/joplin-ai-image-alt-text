@@ -59,6 +59,8 @@ export interface JoplinApi {
 		registerSection(name: string, section: { label: string; iconName?: string; description?: string }): Promise<void>;
 		registerSettings(settings: Record<string, SettingItem>): Promise<void>;
 		values(keys: string[]): Promise<Record<string, unknown>>;
+		/** Called when settings change; `keys` are the changed setting names (JoplinSettings.onChange). */
+		onChange?(handler: (event: { keys: string[] }) => void): Promise<void>;
 	};
 	commands: {
 		register(command: { name: string; label: string; iconName?: string; execute(...args: unknown[]): Promise<void> }): Promise<void>;
