@@ -33,6 +33,8 @@ export interface FakeState {
 	puts: { path: string[]; body: Record<string, unknown> }[];
 	/** Runs when a dialog opens: lets a test change the note while the user is "reviewing". */
 	onDialogOpen?: () => void;
+	/** v0.20.0: the user presses Cancel on the "Describing..." view, before the proposals arrive. */
+	cancelWhileWorking?: boolean;
 	onStart?: () => Promise<void>;
 	/** Search tests: the "indexed" chunks. Toy scoring: share of query words found in the chunk. */
 	searchIndex?: { noteId: string; chunkIndex: number; chunkText: string }[];
@@ -64,7 +66,13 @@ export interface FakeState {
 	proxy?: boolean;
 }
 
+/** The dialog's "Describing..." view has one button, Cancel (preview.ts reviewLive). */
+function isWorkingView(buttons: { id: string; title?: string }[]): boolean {
+	return buttons.length === 1 && buttons[0].id === 'cancel' && buttons[0].title === 'Cancel';
+}
+
 export function fakeJoplin(init: Partial<FakeState> = {}): { api: JoplinApi; state: FakeState } {
+	let pendingAnswer: (() => void) | null = null;
 	const state: FakeState = {
 		settings: {}, note: null, notes: [], folders: [], selectedFolder: null, listCalls: [], resources: {}, imageSize: {},
 		registered: { sections: [], settings: [], commands: {}, menuItems: [] },
@@ -96,10 +104,20 @@ export function fakeJoplin(init: Partial<FakeState> = {}): { api: JoplinApi; sta
 					return `dialog:${id}`;
 				},
 				setHtml: async (_h, html) => { state.dialogs.html.push(html); return html; },
-				setButtons: async (_h, buttons) => { state.dialogs.buttons.push(buttons); return buttons; },
+				setButtons: async (_h, buttons) => {
+					state.dialogs.buttons.push(buttons);
+					// v0.20.0: a dialog opened on the "working" view (Cancel only) is answered once it shows
+					// something to act on, as a person would; see reviewLive.
+					if (pendingAnswer && !isWorkingView(buttons)) { const answer = pendingAnswer; pendingAnswer = null; answer(); }
+					return buttons;
+				},
 				open: async () => {
 					state.onDialogOpen?.();
-					return state.dialogResponses?.shift() ?? state.dialogResponse ?? { id: 'cancel' };
+					const respond = () => state.dialogResponses?.shift() ?? state.dialogResponse ?? { id: 'cancel' };
+					const last = state.dialogs.buttons[state.dialogs.buttons.length - 1];
+					if (state.cancelWhileWorking && last && isWorkingView(last)) return { id: 'cancel' };
+					if (!last || !isWorkingView(last)) return respond();
+					return new Promise(resolve => { pendingAnswer = () => resolve(respond()); });
 				},
 			},
 		},

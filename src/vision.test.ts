@@ -155,7 +155,7 @@ test('end to end: the paired prompt reaches the model, and the cleaned reply is 
 	});
 	const r = await runDescribeNote(api, { visionOptions: fast });
 	assert.equal(r.proposals![0].alt, 'A misty lake at dawn below snowy peaks.');
-	assert.match(state.dialogs.html[0], /A misty lake at dawn below snowy peaks\./);
+	assert.match(state.dialogs.html[1], /A misty lake at dawn below snowy peaks\./); // [0] is the "Describing..." view (v0.20.0)
 	assert.match(r.message, /Cancelled/);
 	assert.equal(state.puts.length, 0);
 	assert.equal(seen.length, 1);

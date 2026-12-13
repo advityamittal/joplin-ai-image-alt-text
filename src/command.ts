@@ -9,7 +9,7 @@ import { isSupportedImage, prepareImage, type PreparedImage } from './image.ts';
 import { readSettings, settingsProblems, SETTING_KEYS, type Settings } from './settings.ts';
 import { checkConnection, VisionError, type VisionOptions } from './vision.ts';
 import { descriptionStepReady, modelDescriber, NoteChangedError, proposeAltTexts, writeAltTexts, type Describer, type Proposal } from './describe.ts';
-import { showPreview } from './preview.ts';
+import { reviewLive } from './preview.ts';
 import { notify } from './progress.ts';
 import { isLockedNote, LOCKED_NOTE_MESSAGE } from './locked.ts';
 import { isTrashed, TRASHED_NOTE_MESSAGE } from './trash.ts';
@@ -64,6 +64,8 @@ export interface RunResult {
 	prepared?: PreparedImage[];
 	proposals?: Proposal[];
 	saved?: number;
+	/** v0.20.0: the dialog already showed this outcome; don't repeat it in a message box. */
+	shown?: boolean;
 }
 
 export interface RunDeps {
@@ -92,11 +94,11 @@ export async function runDescribeNote(api: JoplinApi, deps: RunDeps = {}): Promi
 		return { message: `No images in "${note.title}" need alt text (${describeSkips(plan)}).`, settings, note, plan };
 	}
 
-	const prepared: PreparedImage[] = [];
 	const unique = new Map(plan.candidates.map(c => [c.resource.id, c.resource]));
-	for (const resource of unique.values()) prepared.push(await prepareImage(api, resource, settings.maxImageSide));
 	const skips = plan.skipped.length ? ` Skipped: ${describeSkips(plan)}.` : '';
 	if (!deps.describer && !descriptionStepReady()) {
+		const prepared: PreparedImage[] = [];
+		for (const resource of unique.values()) prepared.push(await prepareImage(api, resource, settings.maxImageSide));
 		const kb = Math.round(prepared.reduce((n, p) => n + p.base64Jpeg.length * 0.75, 0) / 1024);
 		return {
 			message: `${plan.candidates.length} image(s) in "${note.title}" need alt text; ${prepared.length} prepared for ${settings.model} (${kb} KB). ` +
@@ -106,15 +108,20 @@ export async function runDescribeNote(api: JoplinApi, deps: RunDeps = {}): Promi
 	}
 
 	const describer = deps.describer ?? modelDescriber(settings, deps.visionOptions);
-	await notify(api, `AI Alt Text: describing ${prepared.length} image(s) in "${note.title}" with ${settings.model}...`);
-	const proposals = await proposeAltTexts(note, plan, prepared, settings, describer);
+	const prepared: PreparedImage[] = [];
+	await notify(api, `AI Alt Text: describing ${unique.size} image(s) in "${note.title}" with ${settings.model}...`);
+	// v0.20.0: the dialog opens before the images are shrunk and the model is asked (reviewLive).
+	const review = await reviewLive(api, note.title, unique.size, settings.model, settings.maxChars, async () => {
+		for (const resource of unique.values()) prepared.push(await prepareImage(api, resource, settings.maxImageSide));
+		return proposeAltTexts(note, plan, prepared, settings, describer);
+	});
+	const proposals = review.proposals;
 	const base = { settings, note, plan, prepared, proposals };
-	if (!proposals.some(p => p.alt)) {
-		const reasons = [...new Set(proposals.map(p => p.error).filter(Boolean))];
-		return { ...base, message: `No alt text was proposed for "${note.title}", so nothing changed.\n- ${reasons.join('\n- ')}` };
+	if (review.kind === 'nothing') {
+		return { ...base, shown: true, message: `No alt text was proposed for "${note.title}", so nothing changed.\n- ${review.reasons.join('\n- ')}` };
 	}
-	const changes = await showPreview(api, note.title, proposals, settings.maxChars);
-	if (!changes) return { ...base, saved: 0, message: 'Cancelled: nothing changed.' };
+	if (review.kind === 'cancelled') return { ...base, saved: 0, message: 'Cancelled: nothing changed.' };
+	const changes = review.changes;
 	if (!changes.length) return { ...base, saved: 0, message: 'No image was ticked: nothing changed.' };
 	try {
 		const saved = await writeAltTexts(api, note.id, note.body, changes);

@@ -1,5 +1,7 @@
 # First install on a real Joplin — checklist
 
+> **macOS:** Joplin's settings are under **Joplin → Settings…** (⌘,), not Tools → Options; the sections are the same (found at the first real install, 2026-12-13).
+
 The plugin is tested against a stand-in for Joplin's API and a mock model server. These are the
 things only a real install can confirm. Run through them once on Joplin desktop 3.7+ with a
 vision model in Ollama, and note each result (OK / what happened) in the issue or PR.
@@ -87,6 +89,7 @@ stored in: ..."). Write down whether the real path matches.
 |---|---------|--------|----------------------|
 | 1 | Tools > Check AI Alt Text model connection | "Connected to Ollama at http://localhost:11434 ... is installed and reads images" (with Ollama older than 0.6.4: "... does not report whether a model reads images"); a text-only model is refused with "cannot read images (it lists: ...)" | `vision.ts` checkConnection |
 | 2 | Note with one pasted photo > Tools > Describe images in this note | a preview with a thumbnail and a proposal (no CORS error; if there is one, set `OLLAMA_ORIGINS=*` and restart Ollama, and write down what fixed it) | `vision.ts` fetch from the plugin |
+| 2b | (v0.20.0) Right after the command, before the model answers | the dialog opens at once on "Describing N image(s) with <model>..." with only Cancel; then the same dialog shows the preview, and **every image's proposed text is visible in a full-width editable box with a "Use this alt text" box** (until v0.19.1 the box was cut off on Joplin 3.7.24 macOS). Cancel while it says Describing: nothing is written | `preview.ts` reviewLive, previewHtml |
 | 3 | In the preview, edit the text, keep "Use" ticked, Save | the note's image now reads `![your edited text](:/...)` | `preview.ts` reads `formData[form][name]` |
 | 4 | Same, but untick "Use", Save | "No image was ticked: nothing changed." | unticked boxes absent from formData |
 | 5 | Run it, and while the preview is open edit the note, then Save | "The note changed while you were reviewing ... nothing was saved" | `describe.ts` writeAltTexts |

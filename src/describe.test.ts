@@ -35,7 +35,12 @@ test('the description step is written: the real command asks the model (none run
 	const { api, state } = setup(`![](:/${A})`, { settings: { ...ready, 'aiAltText.endpoint': 'http://127.0.0.1:9' } });
 	const r = await runDescribeNote(api, { visionOptions: { retries: 0, timeoutMs: 2_000 } });
 	assert.match(r.message, /^No alt text was proposed for "Trip <notes>", so nothing changed\.\n- Could not reach Ollama at http:\/\/127\.0\.0\.1:9\. Is Ollama running\?$/);
-	assert.equal(state.dialogs.created.length, 0);
+	// v0.20.0: the dialog opened at once ("Describing..."), then showed the reason with a Close button,
+	// so the command doesn't repeat it in a message box.
+	assert.equal(r.shown, true);
+	assert.match(state.dialogs.html[0], /Describing 1 image\(s\) with <b>llava:7b<\/b>|Describing 1 image\(s\) with <b>/);
+	assert.match(state.dialogs.html[1], /Is Ollama running\?/);
+	assert.deepEqual(state.dialogs.buttons[1], [{ id: 'cancel', title: 'Close' }]);
 	assert.equal(state.puts.length, 0);
 });
 
@@ -71,7 +76,7 @@ test('a model that cannot be reached stops the run after the first image', async
 	assert.match(r.message, /No alt text was proposed/);
 	assert.match(r.message, /Is Ollama running/);
 	assert.match(r.proposals![2].error!, /^Not tried: /);
-	assert.equal(state.dialogs.created.length, 0);
+	assert.equal(r.shown, true);
 	assert.equal(state.puts.length, 0);
 });
 
@@ -116,7 +121,10 @@ test('Save writes the confirmed alt text in one save; the rest of the note is un
 	assert.match(r.message, /Saved alt text for 2 image\(s\) in "Trip <notes>"/);
 	assert.equal(state.puts.length, 1);
 	assert.equal(state.note!.body, `Intro\n![A misty lake at dawn](:/${A})\ntext <img alt="Two &quot;kayaks&quot;" src=":/${B}" width="20">\nend`);
-	assert.deepEqual(state.dialogs.buttons[0].map(b => b.id), [SAVE, 'cancel']);
+	// v0.20.0: the dialog opens on "Describing..." (Cancel only), then the same dialog becomes the preview.
+	assert.deepEqual(state.dialogs.buttons[0], [{ id: 'cancel', title: 'Cancel' }]);
+	assert.match(state.dialogs.html[0], /Describing 2 image\(s\)/);
+	assert.deepEqual(state.dialogs.buttons[1].map(b => b.id), [SAVE, 'cancel']);
 	// A second run reuses the dialog instead of creating it again.
 	await runDescribeNote(api, { describer: echo });
 	assert.deepEqual(state.dialogs.created, ['aiAltTextPreview']);
@@ -156,4 +164,35 @@ test('if the note changes during the review, nothing is saved', async () => {
 	assert.equal(state.puts.length, 0);
 	await assert.rejects(writeAltTexts(api, 'n1', body, [{ ref: findResourceImages(body)[0], alt: 'x' }]), NoteChangedError);
 	assert.equal(await writeAltTexts(api, 'n1', body, []), 0);
+});
+
+test('v0.20.0: the preview stacks each image so the proposal box is always visible, full width', () => {
+	const refs = findResourceImages(`![](:/${A}) ![](:/${B})`);
+	const proposals = refs.map((ref, i) => ({ ref, resourceId: ref.resourceId, resourceTitle: `img${i}.png`, oldAlt: `img${i}.png`, alt: `alt ${i}`, thumbnailBase64Jpeg: 'eA==' }));
+	const html = previewHtml('T', proposals, 120);
+	assert.ok(!html.includes('<table') && !html.includes('cols="48"'), 'no side-by-side table columns');
+	for (const i of [0, 1]) {
+		assert.match(html, new RegExp(`<input type="checkbox" name="accept-${i}" checked> Use this alt text</label><textarea name="alt-${i}" rows="3" maxlength="120" style="width:100%`));
+	}
+	assert.equal((html.match(/class="ai-alt-row"/g) ?? []).length, 2);
+});
+
+test('v0.20.0: Cancel while the model is still working writes nothing and shows no preview', async () => {
+	const { api, state } = setup(`![](:/${A})`, { cancelWhileWorking: true, dialogResponse: { id: SAVE, formData: { [FORM]: { 'accept-0': 'on', 'alt-0': 'x' } } } });
+	const r = await runDescribeNote(api, { describer: echo });
+	assert.match(r.message, /^Cancelled/);
+	assert.equal(state.puts.length, 0);
+	assert.equal(state.dialogs.html.length, 1);
+	assert.match(state.dialogs.html[0], /Describing 1 image/);
+});
+
+test('v0.20.0: the dialog is sized 90vw x 80vh where Joplin has setFitToContent, and still works without it', async () => {
+	const calls: unknown[] = [];
+	const { api } = setup(`![](:/${A})`);
+	(api.views.dialogs as any).setFitToContent = async (h: string, v: boolean) => { calls.push([h, v]); return v; };
+	await runDescribeNote(api, { describer: echo });
+	assert.deepEqual(calls, [['dialog:aiAltTextPreview', false]]);
+	const other = setup(`![](:/${A})`).api;
+	(other.views.dialogs as any).setFitToContent = async () => { throw new Error('Not supported'); };
+	assert.match((await runDescribeNote(other, { describer: echo })).message, /Cancelled/);
 });

@@ -24,7 +24,7 @@ joplin.plugins.register({
 			execute: async () => {
 				try {
 					const result = await runDescribeNote(joplin);
-					await joplin.views.dialogs.showMessageBox(result.message);
+					if (!result.shown) await joplin.views.dialogs.showMessageBox(result.message);
 				} catch (error) {
 					await joplin.views.dialogs.showMessageBox(`AI Alt Text: ${error instanceof Error ? error.message : String(error)}`);
 				}

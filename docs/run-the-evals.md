@@ -1,5 +1,7 @@
 # Run the evals — one sitting at the Mac
 
+> **macOS:** Joplin's settings are under **Joplin → Settings…** (⌘,), not Tools → Options; the sections are the same (found at the first real install, 2026-12-13).
+
 Both evals in one go: **quality** (are the descriptions good? blind-rated) and **findability**
 (do images become findable through Joplin's semantic search?). About 60-90 minutes, most of it
 waiting on the model and on Joplin's indexer. Every command, menu name and file name below is
