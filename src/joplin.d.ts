@@ -72,6 +72,8 @@ export interface JoplinApi {
 			/** A notice in a corner of the window that goes away by itself (generator-joplin 3.3.1+ api/JoplinViewsDialogs.d.ts). */
 			showToast?(toast: { message: string; type?: 'info' | 'success' | 'error'; duration?: number }): Promise<void>;
 			create(id: string): Promise<ViewHandle>;
+			/** false: the dialog is 90vw x 80vh instead of fitting its content (JoplinViewsDialogs.ts). */
+			setFitToContent?(handle: ViewHandle, status: boolean): Promise<boolean>;
 			setHtml(handle: ViewHandle, html: string): Promise<string>;
 			setButtons(handle: ViewHandle, buttons: { id: string; title?: string }[]): Promise<{ id: string; title?: string }[]>;
 			/** Resolves when the dialog closes: the button pressed and, if the HTML has forms, their values by form name. */
