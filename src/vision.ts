@@ -36,6 +36,20 @@ export class VisionError extends Error {
 
 /** Largest image (as base64) sent in one call: images are shrunk to <= 4096 px JPEGs first. */
 export const MAX_IMAGE_BASE64 = 8 * 1024 * 1024;
+/** v0.22.0: what to do when Ollama doesn't answer (a user saw only "Is Ollama running?", 2026-12-13). */
+export const OLLAMA_HOWTO = 'Open the Ollama app (or run "ollama serve" in a terminal), then try again. ' +
+	'Not installed? Get it at ollama.com. Tools > Check AI Alt Text model connection tests the setup.';
+
+/** v0.22.0: a quick "is Ollama answering?" (GET /api/version, ~2 s timeout, no retry). */
+export async function ollamaAnswers(s: Settings, opts: VisionOptions = {}): Promise<boolean> {
+	try {
+		await send(s, { url: `${s.endpoint}/api/version`, method: 'GET', headers: {} }, { ...opts, retries: 0, timeoutMs: Math.min(opts.timeoutMs ?? 2_000, 2_000) });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export const DEFAULTS = { timeoutMs: 180_000, retries: 1, retryDelayMs: 1_000, maxTokens: 300 };
 
 interface HttpRequest {
@@ -215,7 +229,7 @@ async function send(s: Settings, r: HttpRequest, opts: VisionOptions): Promise<a
 				last = controller.signal.aborted
 					? new VisionError('timeout', `${providerName(s)} did not answer within ${Math.round(timeoutMs / 1000)} s.`)
 					: new VisionError('network', `Could not reach ${providerName(s)} at ${s.endpoint}.` +
-						(s.provider === 'ollama' ? ' Is Ollama running?' : ''));
+						(s.provider === 'ollama' ? ` Is Ollama running? ${OLLAMA_HOWTO}` : ''));
 				continue;
 			}
 			const text = await response.text();

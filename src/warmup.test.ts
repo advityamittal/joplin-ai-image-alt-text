@@ -63,3 +63,31 @@ test('the dialog says what to expect: loading, then this computer\'s typical sec
 	assert.match(html, /Describing 1 image\(s\) with <b>m<\/b>\.\.\. <span[^>]*>12 s<\/span>/);
 	assert.match(html, /about 8 s per image/);
 });
+
+test('v0.22.0: when the start-up load found Ollama down, the command checks first and says so at once (no dialog)', async () => {
+	const { runDescribeNote } = await import('./command.ts');
+	const A = 'a'.repeat(32);
+	const init = {
+		settings: { 'aiAltText.model': 'qwen2.5vl:3b' },
+		note: { id: 'n1', title: 'T', body: `![](:/${A})` },
+		resources: { [A]: { id: A, title: 'IMG_1.jpg', mime: 'image/jpeg' } },
+	};
+	resetWarmUpForTests();
+	const down = (async () => { throw new TypeError('fetch failed'); }) as typeof globalThis.fetch;
+	await startWarmUp(fakeJoplin(init).api, { fetch: down });
+	assert.equal(warmState().status, 'failed');
+	const { api, state } = fakeJoplin(init);
+	const r = await runDescribeNote(api, { visionOptions: { fetch: down, retries: 0 } });
+	assert.match(r.message, /^AI Alt Text: Ollama isn't answering at http:\/\/localhost:11434, so nothing was sent and nothing changed\.\n\nOpen the Ollama app/);
+	assert.equal(state.dialogs.created.length, 0);
+	// Ollama came back: the check passes, loading starts again, and the run goes on to the dialog.
+	const seen: string[] = [];
+	const up = (async (url: string) => { seen.push(url); return new Response(url.endsWith('/api/chat') ? '{"message":{"content":"A lake."}}' : '{}', { status: 200 }); }) as typeof globalThis.fetch;
+	const again = fakeJoplin(init);
+	const r2 = await runDescribeNote(again.api, { visionOptions: { fetch: up, retries: 0 } });
+	assert.equal(seen[0], 'http://localhost:11434/api/version');
+	assert.ok(seen.includes('http://localhost:11434/api/generate'));
+	assert.match(r2.message, /Cancelled/);
+	assert.match(again.state.dialogs.html[0], /Describing 1 image/);
+	resetWarmUpForTests();
+});
