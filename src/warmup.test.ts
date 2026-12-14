@@ -1,10 +1,11 @@
 // v0.21.0: start-up model load, keep_alive, and what the "Describing..." dialog says to expect.
+// v0.21.1: the same clock and expectation line in the notebook / all-notes dialog.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readSettings } from './settings.ts';
 import { buildRequest, warmUp } from './vision.ts';
 import { expectationLine, recordImageSeconds, resetWarmUpForTests, shouldPreload, startWarmUp, typicalImageSeconds, warmState } from './warmup.ts';
-import { workingHtml } from './preview.ts';
+import { BatchDialog, workingHtml } from './preview.ts';
 import { fakeJoplin } from './fakeJoplin.ts';
 
 const ollama = readSettings({ 'aiAltText.model': 'qwen2.5vl:3b' });
@@ -62,6 +63,31 @@ test('the dialog says what to expect: loading, then this computer\'s typical sec
 	const html = workingHtml('T', 1, 'm', 12.4, expectationLine('m', 1));
 	assert.match(html, /Describing 1 image\(s\) with <b>m<\/b>\.\.\. <span[^>]*>12 s<\/span>/);
 	assert.match(html, /about 8 s per image/);
+	resetWarmUpForTests();
+});
+
+test('v0.21.1: the batch dialog\'s working view shows the expectation and a running clock, and the clock stops at the preview', async () => {
+	const { api, state } = fakeJoplin({ settings: {} });
+	const dlg = await BatchDialog.create(api);
+	await dlg.working('Note 1 of 2 in Trips', 'Lake', 2, 'qwen2.5vl:3b', 'Usually about 8 s per image on this computer (about 16 s for these 2).');
+	assert.match(state.dialogs.html[0], /^<p><small>Note 1 of 2 in Trips<\/small><\/p>/);
+	assert.match(state.dialogs.html[0], /about 16 s for these 2/);
+	await new Promise(r => setTimeout(r, 1100));
+	const ticked = state.dialogs.html.slice(1);
+	assert.ok(ticked.length >= 1, 'the clock re-rendered the working view');
+	assert.match(ticked[0], /Describing 2 image\(s\) with <b>qwen2\.5vl:3b<\/b>\.\.\. <span[^>]*>1 s<\/span>/);
+	assert.match(ticked[0], /^<p><small>Note 1 of 2 in Trips<\/small><\/p>/);
+	// The next note's working view replaces the first one's clock (no stale "Note 1" re-renders).
+	await dlg.working('Note 2 of 2 in Trips', 'Hike', 1, 'qwen2.5vl:3b');
+	const from = state.dialogs.html.length;
+	await new Promise(r => setTimeout(r, 1100));
+	const later = state.dialogs.html.slice(from);
+	assert.ok(later.length >= 1);
+	assert.ok(later.every(h => h.includes('Note 2 of 2')), 'only the current note\'s clock runs');
+	await dlg.finish('done');
+	const n = state.dialogs.html.length;
+	await new Promise(r => setTimeout(r, 1100));
+	assert.equal(state.dialogs.html.length, n, 'no clock updates after the working view was replaced');
 });
 
 test('v0.22.0: when the start-up load found Ollama down, the command checks first and says so at once (no dialog)', async () => {
@@ -90,4 +116,18 @@ test('v0.22.0: when the start-up load found Ollama down, the command checks firs
 	assert.match(r2.message, /Cancelled/);
 	assert.match(again.state.dialogs.html[0], /Describing 1 image/);
 	resetWarmUpForTests();
+});
+
+test('v0.23.0: the batch dialog is compact while working and on the summary, big only for a preview', async () => {
+	const calls: boolean[] = [];
+	const { api } = fakeJoplin({ settings: {}, dialogResponse: { id: 'skip' } });
+	(api.views.dialogs as any).setFitToContent = async (_h: string, v: boolean) => { calls.push(v); return v; };
+	const d = await BatchDialog.create(api);
+	await d.working('Note 1 of 2', 'T', 1, 'm');
+	assert.deepEqual(calls, [true]);
+	const { findResourceImages } = await import('./core/markdownImages.ts');
+	const ref = findResourceImages(`![](:/${'b'.repeat(32)})`)[0];
+	const p = { ref, resourceId: ref.resourceId, resourceTitle: 'x.jpg', oldAlt: '', alt: 'A lake.' } as any;
+	await d.review('T', [p], 250, 'Note 1 of 2');
+	assert.deepEqual(calls, [true, false]);
 });

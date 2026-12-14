@@ -22,6 +22,11 @@ export interface FakeState {
 	messages: string[];
 	/** Every toast shown (progress messages). */
 	toasts: { message: string; type?: string }[];
+	/** v0.23.1: toasts sent while a plugin dialog was open. Joplin opens plugin dialogs with
+	 * HTMLDialogElement.showModal(), so such a toast sits under the dialog's backdrop: none should be sent. */
+	toastsUnderDialog: string[];
+	/** Dialogs whose open() has not returned yet. */
+	dialogsOpen: number;
 	resized: { width?: number; height?: number }[];
 	freed: string[];
 	files: Map<string, Uint8Array>;
@@ -66,9 +71,9 @@ export interface FakeState {
 	proxy?: boolean;
 }
 
-/** The dialog's "Describing..." view has one button, Cancel (preview.ts reviewLive). */
+/** The dialog's "Describing..." view has one button: Cancel (preview.ts reviewLive) or, in a batch, Stop (BatchDialog, v0.20.1). */
 function isWorkingView(buttons: { id: string; title?: string }[]): boolean {
-	return buttons.length === 1 && buttons[0].id === 'cancel' && buttons[0].title === 'Cancel';
+	return buttons.length === 1 && buttons[0].id === 'cancel' && (buttons[0].title === 'Cancel' || buttons[0].title === 'Stop');
 }
 
 export function fakeJoplin(init: Partial<FakeState> = {}): { api: JoplinApi; state: FakeState } {
@@ -76,7 +81,7 @@ export function fakeJoplin(init: Partial<FakeState> = {}): { api: JoplinApi; sta
 	const state: FakeState = {
 		settings: {}, note: null, notes: [], folders: [], selectedFolder: null, listCalls: [], resources: {}, imageSize: {},
 		registered: { sections: [], settings: [], commands: {}, menuItems: [] },
-		messages: [], toasts: [], resized: [], freed: [], files: new Map(),
+		messages: [], toasts: [], toastsUnderDialog: [], dialogsOpen: 0, resized: [], freed: [], files: new Map(),
 		dialogs: { created: [], html: [], buttons: [] }, puts: [], searchCalls: [], embeddingCalls: [],
 		...init,
 	};
@@ -97,7 +102,10 @@ export function fakeJoplin(init: Partial<FakeState> = {}): { api: JoplinApi; sta
 			menuItems: { create: async (id, cmd, loc) => { state.registered.menuItems.push([id, cmd, loc]); } },
 			dialogs: {
 				showMessageBox: async m => { state.messages.push(m); return 0; },
-				showToast: async t => { state.toasts.push({ message: t.message, type: t.type }); },
+				showToast: async t => {
+					state.toasts.push({ message: t.message, type: t.type });
+					if (state.dialogsOpen > 0) state.toastsUnderDialog.push(t.message);
+				},
 				create: async id => {
 					if (state.dialogs.created.includes(id)) throw new Error(`View already exists: ${id}`);
 					state.dialogs.created.push(id);
@@ -112,12 +120,17 @@ export function fakeJoplin(init: Partial<FakeState> = {}): { api: JoplinApi; sta
 					return buttons;
 				},
 				open: async () => {
-					state.onDialogOpen?.();
-					const respond = () => state.dialogResponses?.shift() ?? state.dialogResponse ?? { id: 'cancel' };
-					const last = state.dialogs.buttons[state.dialogs.buttons.length - 1];
-					if (state.cancelWhileWorking && last && isWorkingView(last)) return { id: 'cancel' };
-					if (!last || !isWorkingView(last)) return respond();
-					return new Promise(resolve => { pendingAnswer = () => resolve(respond()); });
+					state.dialogsOpen++;
+					try {
+						state.onDialogOpen?.();
+						const respond = () => state.dialogResponses?.shift() ?? state.dialogResponse ?? { id: 'cancel' };
+						const last = state.dialogs.buttons[state.dialogs.buttons.length - 1];
+						if (state.cancelWhileWorking && last && isWorkingView(last)) return { id: 'cancel' };
+						if (!last || !isWorkingView(last)) return respond();
+						return await new Promise<DialogResult>(resolve => { pendingAnswer = () => resolve(respond()); });
+					} finally {
+						state.dialogsOpen--;
+					}
 				},
 			},
 		},

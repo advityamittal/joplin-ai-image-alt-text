@@ -1,5 +1,5 @@
-// The preview dialog: one row per image (thumbnail, current alt text, proposed alt text in an
-// editable box, a "use" checkbox). Nothing is written unless the user presses Save, and only the
+// The preview dialog: one block per image (thumbnail, current alt text, a "use" checkbox, proposed
+// alt text in a full-width editable box; stacked since v0.20.0). Nothing is written unless the user presses Save, and only the
 // rows left ticked with non-empty text are written. HTML building and form reading are plain
 // functions so they can be tested without Joplin.
 
@@ -78,10 +78,14 @@ export function changesFromForm(proposals: Proposal[], formData: any): { ref: Im
 const handles = new WeakMap<object, string>();
 
 /**
- * Dialog size. v0.20.0 made it 90vw x 80vh (setFitToContent false) because the fit-to-content dialog came
- * out ~340 px wide on Joplin 3.7.24 macOS and hid the proposal. v0.22.0: that size only for the preview;
- * the "Describing..." and error views fit their content again (a one-line error in a 90% box looked empty).
- * setFitToContent is in Joplin's plugin API (JoplinViewsDialogs.ts, laurent22/joplin 24c86e8); a Joplin
+ * Dialog size. v0.20.0 made it big (setFitToContent false) because the fit-to-content dialog came
+ * out ~340 px wide on Joplin 3.7.24 macOS and hid the proposal. Big = 90vw x 90vh on 3.7.24: the API's doc
+ * comment says 80vh, but the stylesheet that sizes it (app-desktop gui/styles/user-webview-dialog.scss at
+ * v3.7.24) sets --content-height: 90vh (read 2026-12-13). Switching the size of an OPEN dialog is safe: the
+ * dialog is keyed by view id in MainScreen.tsx, so a prop change re-renders it in place (no new showModal),
+ * and Dialog.tsx's useDialogClassNames swaps the '-fit' class. v0.22.0: that size only for the preview;
+ * the "Describing...", error and summary views fit their content again (a one-line error in a 90% box looked
+ * empty). setFitToContent is in Joplin's plugin API (JoplinViewsDialogs.ts, laurent22/joplin 24c86e8); a Joplin
  * without it keeps fit-to-content, where the stacked layout still shows the text box.
  */
 async function sizeDialog(api: JoplinApi, handle: string, big: boolean): Promise<void> {
@@ -98,7 +102,6 @@ async function dialog(api: JoplinApi): Promise<string> {
 	if (!handle) {
 		handle = await api.views.dialogs.create(DIALOG_ID);
 		handles.set(api, handle);
-
 	}
 	return handle;
 }
@@ -129,6 +132,107 @@ export async function reviewInBatch(api: JoplinApi, noteTitle: string, proposals
 	return { action: 'stop', changes: [] };
 }
 
+type DialogAnswer = { id: string; formData?: any } | null;
+
+/**
+ * v0.20.1, notebook / all-notes runs: reviewLive's idea for a whole batch. Until v0.20.0 the dialog was
+ * closed while each note's images were shrunk and described, so between two previews the screen showed
+ * nothing for seconds (the info toast was not seen on Joplin 3.7.24 macOS either, first install
+ * 2026-12-13; since v0.23.1 no toast is sent while this dialog is open, see progress.ts). Now one dialog stays open: "Note i of N ... Describing k image(s) with <model>..." with
+ * a Stop button while the model works, the note's preview (Save and next / Skip this note / Stop) when
+ * it is ready, and at the end the run's summary with Close. Notes that get no proposal move straight on
+ * to the next "Describing..." view, without asking the user anything. Stop on the working view has the
+ * id 'cancel' (STOP), so Escape stops there too. A Joplin plugin can't close its own dialog, so if the
+ * dialog is still open when the run ends, the summary is shown in it (`finish`).
+ */
+export class BatchDialog {
+	private pending: Promise<DialogAnswer> | null = null;
+	private answer: DialogAnswer | undefined = undefined;
+	private tick: ReturnType<typeof setInterval> | null = null;
+
+	private readonly api: JoplinApi;
+	private readonly handle: string;
+
+	private constructor(api: JoplinApi, handle: string) {
+		this.api = api;
+		this.handle = handle;
+	}
+
+	static async create(api: JoplinApi): Promise<BatchDialog> {
+		return new BatchDialog(api, await dialog(api));
+	}
+
+	private ensureOpen(): void {
+		if (this.pending) return;
+		this.answer = undefined;
+		this.pending = this.api.views.dialogs.open(this.handle).then(r => { this.answer = r ?? null; return r ?? null; });
+	}
+
+	/** Stops the working view's clock (the next view replaces it). */
+	private stopClock(): void {
+		if (this.tick !== null) clearInterval(this.tick);
+		this.tick = null;
+	}
+
+	/**
+	 * Shows the working view for one note (and opens the dialog if it isn't open). v0.21.1: with the
+	 * same running clock and "what to expect" line as the single-note dialog (v0.21.0).
+	 */
+	async working(progress: string, noteTitle: string, images: number, model: string, expectation = ''): Promise<void> {
+		this.stopClock();
+		const head = `<p><small>${escapeHtml(progress)}</small></p>`;
+		await sizeDialog(this.api, this.handle, false);   // v0.23.0: compact while working, as the single-note dialog (v0.22.0)
+		await this.api.views.dialogs.setHtml(this.handle, head + workingHtml(noteTitle, images, model, 0, expectation));
+		await this.api.views.dialogs.setButtons(this.handle, [{ id: STOP, title: 'Stop' }]);
+		this.ensureOpen();
+		const started = Date.now();
+		const tick = setInterval(() => {
+			if (this.answer !== undefined) return;
+			void this.api.views.dialogs.setHtml(this.handle, head + workingHtml(noteTitle, images, model, (Date.now() - started) / 1000, expectation)).catch(() => undefined);
+		}, 1000);
+		(tick as { unref?: () => void }).unref?.();
+		this.tick = tick;
+	}
+
+	/** True if the user closed the dialog (Stop, Escape) while the model was working. */
+	async stopped(): Promise<boolean> {
+		await Promise.resolve();
+		const stopped = this.pending !== null && this.answer !== undefined;
+		if (stopped) this.stopClock();
+		return stopped;
+	}
+
+	/** The note's preview in the open dialog; waits for the user's button. */
+	async review(noteTitle: string, proposals: Proposal[], maxChars: number, progress: string): Promise<{ action: BatchAction; changes: { ref: ImageRef; alt: string }[] }> {
+		this.stopClock();
+		await sizeDialog(this.api, this.handle, true);
+		await this.api.views.dialogs.setHtml(this.handle, previewHtml(noteTitle, proposals, maxChars, progress));
+		await this.api.views.dialogs.setButtons(this.handle, [{ id: SAVE, title: 'Save and next' }, { id: SKIP, title: 'Skip this note' }, { id: STOP, title: 'Stop' }]);
+		this.ensureOpen();
+		const result = await this.pending;
+		this.pending = null;
+		if (result?.id === SAVE) return { action: 'save', changes: changesFromForm(proposals, result.formData) };
+		if (result?.id === SKIP) return { action: 'skip', changes: [] };
+		return { action: 'stop', changes: [] };
+	}
+
+	/** At the end: if the dialog is still open, shows `message` in it with Close and waits. True if shown. */
+	async finish(message: string): Promise<boolean> {
+		this.stopClock();
+		if (!this.pending || (await this.stopped())) {
+			this.pending = null;
+			return false;
+		}
+		await sizeDialog(this.api, this.handle, false);
+		await this.api.views.dialogs.setHtml(this.handle, `<div style="max-width:520px"><h3>AI Alt Text</h3>` +
+			message.split('\n').map(line => `<p>${escapeHtml(line)}</p>`).join('') + '</div>');
+		await this.api.views.dialogs.setButtons(this.handle, [{ id: 'cancel', title: 'Close' }]);
+		await this.pending;
+		this.pending = null;
+		return true;
+	}
+}
+
 export type LiveReview =
 	| { kind: 'cancelled'; proposals?: Proposal[] }
 	| { kind: 'nothing'; proposals: Proposal[]; reasons: string[] }
@@ -140,7 +244,8 @@ export type LiveReview =
  * reasons when nothing was proposed (Close). Joplin re-renders an open plugin dialog when its HTML or
  * buttons change (UserWebview.tsx useHtmlLoader on props.html; buttons are a store prop), so no second
  * dialog is opened. Why: in the first real install the screen did not change for ~6 s between the
- * click and the preview, and the info toast did not show either. Cancel while working: the model's
+ * click and the preview, and the info toast did not show either (v0.23.1: that toast is gone; a toast
+ * can't show above a modal plugin dialog anyway, see progress.ts). Cancel while working: the model's
  * answer is thrown away and nothing is written.
  */
 export async function reviewLive(api: JoplinApi, noteTitle: string, images: number, model: string, maxChars: number, work: () => Promise<Proposal[]>, expectation = ''): Promise<LiveReview> {
@@ -150,7 +255,11 @@ export async function reviewLive(api: JoplinApi, noteTitle: string, images: numb
 	await api.views.dialogs.setButtons(handle, [{ id: 'cancel', title: 'Cancel' }]);
 	let early: { id: string; formData?: any } | null | undefined;
 	const pending = api.views.dialogs.open(handle).then(r => { early = r ?? null; return r; });
-	// v0.21.0: a running clock, so a long wait reads as "working", not "stuck" (user feedback, 2026-12-13).
+	// v0.21.0: a running clock, so a long wait reads as "working", not "stuck" (user feedback,
+	// 2026-12-13: about 8 s per image is fine if the dialog says what is happening).
+	// A tick sent just before clearInterval can't land after the preview: Joplin 3.7.24 applies plugin calls
+	// in arrival order (PluginRunner.ts, one IPC channel) and setHtml sets the store synchronously
+	// (JoplinViewsDialogs.ts -> WebviewController.setStoreProp), so the preview's setHtml always wins.
 	const started = Date.now();
 	let done = false;
 	const tick = setInterval(() => {

@@ -283,3 +283,42 @@ test('a real run against a mock Ollama with a text-only model: the default check
 		server.close();
 	}
 });
+
+test('power: the dry run prints the line under its header, as a warning, not a problem', async () => {
+	const dir = three();
+	const modelsFile = join(dir, 'models.json');
+	writeFileSync(modelsFile, JSON.stringify([local]));
+	const lines: string[] = [];
+	const code = await main(['--set', dir, '--models', modelsFile, '--out', join(dir, 'out'), '--dry-run'], {
+		log: l => lines.push(l), env: {}, describerFor: () => async () => 'x', power: () => 'power: ON BATTERY (65%), Low Power Mode ON - speeds ...',
+	});
+	assert.equal(code, 0);
+	assert.match(lines.join('\n'), /^joplin-ai-alt-text eval DRY RUN: .*\nimages: 3  models: 1\npower: ON BATTERY \(65%\), Low Power Mode ON/);
+});
+
+test('power: a real run reads it at the start and the end; one line when they agree, both when not', async () => {
+	const dir = three();
+	const modelsFile = join(dir, 'models.json');
+	writeFileSync(modelsFile, JSON.stringify([local]));
+	const run = async (readings: string[]) => {
+		const lines: string[] = [];
+		let i = 0;
+		await main(['--set', dir, '--models', modelsFile, '--out', join(dir, `out-${readings.length}-${readings[1]?.length}`)], {
+			log: l => lines.push(l), env: {}, describerFor: () => echo, now: () => 'T', power: () => readings[i++],
+		});
+		assert.equal(i, 2); // asked once before the first image, once after the last
+		return lines.join('\n');
+	};
+	const same = await run(['power: plugged in, Low Power Mode off', 'power: plugged in, Low Power Mode off']);
+	assert.match(same, /images: 3  models: small=ollama:qwen2\.5vl:3b\npower: plugged in, Low Power Mode off\nsmall: 3\/3/);
+	const changed = await run(['power: plugged in, Low Power Mode off', 'power: ON BATTERY (90%), Low Power Mode off - x']);
+	assert.match(changed, /\npower at start: plugged in, Low Power Mode off\npower at end: ON BATTERY \(90%\), Low Power Mode off - x\nsmall: 3\/3/);
+});
+
+test('power: without a power check (tests, other callers) the summary has no power line', () => {
+	const dir = three();
+	const { images } = loadSet(dir);
+	const s = summary(images, [local], new Map([['small', []]]), new Map(), 'T');
+	assert.doesNotMatch(s, /power/);
+	assert.match(summary(images, [local], new Map([['small', []]]), new Map(), 'T', { start: 'power: plugged in, Low Power Mode off' }), /\npower: plugged in, Low Power Mode off\n/);
+});

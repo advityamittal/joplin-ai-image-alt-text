@@ -67,7 +67,8 @@ export const SETTING_ITEMS: Record<string, SettingItem> = {
 	},
 };
 
-// v0.21.0 (user request, 2026-12-13). Measured on his M3: a cold Ollama load took ~33 s; a loaded model ~8 s per image.
+// v0.21.0 (user request, 2026-12-13: load the local model as soon as Joplin starts). Measured on a
+// MacBook Air M3: a cold Ollama load took ~33 s; a loaded model ~8 s per image.
 SETTING_ITEMS[key('preloadOnStart')] = {
 	value: true, type: 3, public: true, section: SECTION,
 	label: 'Load the model when Joplin starts (Ollama)',

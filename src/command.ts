@@ -10,7 +10,6 @@ import { readSettings, settingsProblems, SETTING_KEYS, type Settings } from './s
 import { checkConnection, ollamaAnswers, OLLAMA_HOWTO, VisionError, type VisionOptions } from './vision.ts';
 import { descriptionStepReady, modelDescriber, NoteChangedError, proposeAltTexts, writeAltTexts, type Describer, type Proposal } from './describe.ts';
 import { reviewLive } from './preview.ts';
-import { notify } from './progress.ts';
 import { expectationLine, recordImageSeconds, startWarmUp, warmState } from './warmup.ts';
 import { isLockedNote, LOCKED_NOTE_MESSAGE } from './locked.ts';
 import { isTrashed, TRASHED_NOTE_MESSAGE } from './trash.ts';
@@ -120,7 +119,8 @@ export async function runDescribeNote(api: JoplinApi, deps: RunDeps = {}): Promi
 
 	const describer = deps.describer ?? modelDescriber(settings, deps.visionOptions);
 	const prepared: PreparedImage[] = [];
-	await notify(api, `AI Alt Text: describing ${unique.size} image(s) in "${note.title}" with ${settings.model}...`);
+	// v0.23.1: no toast here. The dialog below opens at once and says "Describing..." itself, and Joplin opens
+	// plugin dialogs with showModal(), so a toast would only sit under the dialog's backdrop (progress.ts).
 	// v0.20.0: the dialog opens before the images are shrunk and the model is asked (reviewLive).
 	const started = Date.now();
 	const review = await reviewLive(api, note.title, unique.size, settings.model, settings.maxChars, async () => {

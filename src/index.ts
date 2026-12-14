@@ -97,9 +97,10 @@ joplin.plugins.register({
 	},
 });
 
-async function report(run: () => Promise<{ message: string }>): Promise<void> {
+async function report(run: () => Promise<{ message: string; shown?: boolean }>): Promise<void> {
 	try {
-		await joplin.views.dialogs.showMessageBox((await run()).message);
+		const result = await run();
+		if (!result.shown) await joplin.views.dialogs.showMessageBox(result.message); // v0.20.1: a batch shows its summary in its own dialog
 	} catch (error) {
 		await joplin.views.dialogs.showMessageBox(`AI Alt Text: ${error instanceof Error ? error.message : String(error)}`);
 	}

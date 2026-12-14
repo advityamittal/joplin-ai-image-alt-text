@@ -9,6 +9,10 @@
 // Runs every listed model over the eval set (resuming where it stopped), then writes
 // <out>/rating-sheet.csv (blind, shuffled) and <out>/rating-key.csv, and prints the summary.
 // See run.ts for the folder and file formats.
+//
+// Both also print whether this computer is plugged in and whether macOS Low Power Mode is on
+// (power.ts), read when the run starts and again when it ends: a speed measured on battery is
+// not comparable with one measured plugged in (user feedback, 2026-12-13).
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,6 +20,7 @@ import { parseArgs } from 'node:util';
 import { descriptionStepReady, modelDescriber, type Describer } from '../describe.ts';
 import type { Settings } from '../settings.ts';
 import { checkConnection } from '../vision.ts';
+import { powerLine, readPower } from './power.ts';
 import { blindSheet, checkModels, dryRun, loadModels, loadSet, modelSettings, proposalsFile, readProposals, runModel, summary, type EvalProposal } from './run.ts';
 
 export interface Io {
@@ -27,6 +32,9 @@ export interface Io {
 	 * stand-in (then there is no real model to check). */
 	checkModel?(settings: Settings): Promise<string>;
 	now?(): string;
+	/** The power line (power.ts powerLine). The command line passes the real check; tests pass a
+	 * stand-in or nothing (then no power line is printed). */
+	power?(): string;
 }
 
 export async function main(argv: string[], io: Io): Promise<number> {
@@ -62,8 +70,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
 	}
 	const check = io.checkModel ?? (io.describerFor ? undefined : (s: Settings) => checkConnection(s));
 	const checks = check ? await checkModels(models, io.env, check) : undefined;
+	const powerAtStart = io.power?.();
 	if (values['dry-run']) {
-		const { text, problems } = dryRun(images, models, io.env, checks);
+		const { text, problems } = dryRun(images, models, io.env, checks, powerAtStart);
 		io.log(text);
 		return problems ? 1 : 0;
 	}
@@ -92,11 +101,14 @@ export async function main(argv: string[], io: Io): Promise<number> {
 	const { sheet, key, rows } = blindSheet(images, [...proposals.values()].flat(), values.seed!);
 	writeFileSync(join(values.out, 'rating-sheet.csv'), sheet);
 	writeFileSync(join(values.out, 'rating-key.csv'), key);
-	io.log(summary(images, models, proposals, stopped, io.now ? io.now() : new Date().toISOString()));
+	io.log(summary(images, models, proposals, stopped, io.now ? io.now() : new Date().toISOString(),
+		io.power ? { start: powerAtStart, end: io.power() } : undefined));
 	io.log(`rating sheet: ${rows} row(s) in ${join(values.out, 'rating-sheet.csv')} (key: rating-key.csv; don't open it while rating)`);
 	return stopped.size ? 1 : 0;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-	process.exitCode = await main(process.argv.slice(2), { log: line => console.log(line), env: process.env });
+	process.exitCode = await main(process.argv.slice(2), {
+		log: line => console.log(line), env: process.env, power: () => powerLine(readPower()),
+	});
 }

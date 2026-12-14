@@ -1,6 +1,6 @@
-// v0.21.0: load the Ollama model as soon as Joplin starts (user request, 2026-12-13), and remember how long images take, so
-// the "Describing..." dialog can tell the user what to expect. On a MacBook Air M3 (2026-12-13): a cold
-// load took ~33 s; a loaded qwen2.5vl:3b took ~8 s per image (runs/2026-12-13-v0.20.0-rerun-and-speed.md).
+// v0.21.0: load the Ollama model as soon as Joplin starts (user request, 2026-12-13), and remember
+// how long images take, so the "Describing..." dialog can tell the user what to expect. On a
+// MacBook Air M3 (2026-12-13): a cold load took ~33 s; a loaded qwen2.5vl:3b took ~8 s per image.
 
 import type { JoplinApi } from './joplin.d.ts';
 import { readSettings, settingsProblems, SETTING_KEYS, type Settings } from './settings.ts';
