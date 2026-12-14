@@ -13,8 +13,9 @@ import { readSettings, settingsProblems, SETTING_KEYS, type Settings } from './s
 import { descriptionStepReady, modelDescriber, NoteChangedError, NoteDeletedError, NoteLockedError, proposeAltTexts, stopsTheRun, writeAltTexts, type Describer } from './describe.ts';
 import { isLockedNote, isLockedNoteError } from './locked.ts';
 import { isNoteGoneError, isTrashed } from './trash.ts';
-import { reviewInBatch } from './preview.ts';
-import { notify, scanReporter } from './progress.ts';
+import { BatchDialog } from './preview.ts';
+import { scanReporter } from './progress.ts';
+import { expectationLine, recordImageSeconds } from './warmup.ts';
 import { checkConnection, VisionError } from './vision.ts';
 
 export const NOTEBOOK_COMMAND = 'aiAltText.describeImagesInNotebook';
@@ -127,6 +128,8 @@ export interface BatchResult {
 	/** Notes deleted or moved to the trash after they were listed (by the user or by sync): left alone. */
 	deleted: number;
 	stoppedAt?: number;
+	/** v0.20.1: the batch dialog already showed this message (it was still open); don't repeat it in a message box. */
+	shown?: boolean;
 }
 
 /**
@@ -174,6 +177,18 @@ export async function runDescribeMany(api: JoplinApi, folderId: string | null | 
 	};
 
 	const r: Omit<BatchResult, 'message'> = { ...counts };
+	const dlg = await BatchDialog.create(api);
+	let result: BatchResult;
+	try {
+		result = await reviewAll();
+	} catch (e) {
+		await dlg.finish(`AI Alt Text: ${e instanceof Error ? e.message : String(e)}`);
+		throw e;
+	}
+	if (await dlg.finish(result.message)) result.shown = true;
+	return result;
+
+	async function reviewAll(): Promise<BatchResult> {
 	for (let i = 0; i < work.length; i++) {
 		// Re-read: the note may have changed since the scan (the user keeps working meanwhile).
 		let note: NoteEntity;
@@ -195,14 +210,25 @@ export async function runDescribeMany(api: JoplinApi, folderId: string | null | 
 		}
 		const plan = note.body === work[i].note.body ? work[i].plan : planNote(note.body, await loadResources(api, note.body));
 		if (!plan.candidates.length) continue;
+		const unique = new Map(plan.candidates.map(c => [c.resource.id, c.resource]));
+		const progress = `Note ${i + 1} of ${work.length} in ${where}`;
+		// v0.20.1: the dialog says what is happening before the images are shrunk and the model is asked.
+		// v0.21.1: with the running clock and "usually about N s per image" line (warmup.ts).
+		await dlg.working(progress, note.title, unique.size, settings.model, expectationLine(settings.model, unique.size));
+		const started = Date.now();
 		const prepared: PreparedImage[] = [];
-		for (const resource of new Map(plan.candidates.map(c => [c.resource.id, c.resource])).values()) {
+		for (const resource of unique.values()) {
 			try {
 				prepared.push(await prepareImage(api, resource, settings.maxImageSide));
 			} catch { /* shown as "could not be prepared" in the preview */ }
 		}
-		if (prepared.length) await notify(api, `AI Alt Text: note ${i + 1} of ${work.length}, describing ${prepared.length} image(s) with ${settings.model}...`);
+		// v0.23.1: no per-note toast; the open dialog already says "Note i of N ... Describing" (progress.ts).
 		const proposals = await proposeAltTexts(note, plan, prepared, settings, describer);
+		if (proposals.some(p => p.alt)) recordImageSeconds((Date.now() - started) / 1000 / unique.size);
+		if (await dlg.stopped()) { // Stop or Escape while the model was working: this note's answers are thrown away
+			r.stoppedAt = i + 1;
+			return { ...r, message: summary(where, r, `Stopped at note ${i + 1} of ${work.length}; run it again to continue.`) + unread };
+		}
 		if (fatal) {
 			r.stoppedAt = i + 1;
 			const why = fatal instanceof Error ? fatal.message : String(fatal);
@@ -210,7 +236,7 @@ export async function runDescribeMany(api: JoplinApi, folderId: string | null | 
 		}
 		if (!proposals.some(p => p.alt)) continue;
 		r.reviewed++;
-		const review = await reviewInBatch(api, note.title, proposals, settings.maxChars, `Note ${i + 1} of ${work.length} in ${where}`);
+		const review = await dlg.review(note.title, proposals, settings.maxChars, progress);
 		if (review.action === 'stop') {
 			r.stoppedAt = i + 1;
 			return { ...r, message: summary(where, r, `Stopped at note ${i + 1} of ${work.length}; run it again to continue.`) + unread };
@@ -230,6 +256,7 @@ export async function runDescribeMany(api: JoplinApi, folderId: string | null | 
 		}
 	}
 	return { ...r, message: summary(where, r, 'Done.') + unread };
+	}
 }
 
 function summary(where: string, r: BatchResult | Omit<BatchResult, 'message'>, end: string): string {

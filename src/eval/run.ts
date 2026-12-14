@@ -272,8 +272,22 @@ export function blindSheet(images: EvalImage[], proposals: EvalProposal[], seed:
 }
 
 /** The short block a run prints (to paste into the issue or PR): per model, coverage and speed. */
-export function summary(images: EvalImage[], models: ModelSpec[], proposals: Map<string, EvalProposal[]>, stopped: Map<string, string>, when: string): string {
+/**
+ * The printed summary of a real run. `power` holds the power lines (eval/power.ts powerLine) read
+ * when the run started and when it ended: one line when they agree, both when the Mac was
+ * plugged in or out, or Low Power Mode changed, during the run. Absent = no power line.
+ */
+export function summary(
+	images: EvalImage[], models: ModelSpec[], proposals: Map<string, EvalProposal[]>, stopped: Map<string, string>, when: string,
+	power?: { start?: string; end?: string },
+): string {
 	const lines = [`joplin-ai-alt-text eval  ${when}`, `images: ${images.length}  models: ${models.map(m => `${m.label}=${m.provider ?? 'ollama'}:${m.model}`).join(', ')}`];
+	if (power?.start && power.end && power.start !== power.end) {
+		lines.push(power.start.replace(/^power:/, 'power at start:'), power.end.replace(/^power:/, 'power at end:'));
+	} else {
+		const one = power?.start ?? power?.end;
+		if (one) lines.push(one);
+	}
 	const median = (xs: number[]) => {
 		if (!xs.length) return NaN;
 		const s = [...xs].sort((a, b) => a - b);
@@ -300,15 +314,18 @@ export function summary(images: EvalImage[], models: ModelSpec[], proposals: Map
  * (once per distinct length limit + language) and, per image, the exact user message that goes
  * with it. Read it before the first rated run; the description step itself is pinned in eval.md.
  * With `checks` (the CLI passes them), each model's check line too; a failed check is a problem.
+ * With `power` (eval/power.ts powerLine; the CLI passes it), that line under the header.
  */
 export function dryRun(
-	images: EvalImage[], models: ModelSpec[], env: Record<string, string | undefined>, checks?: Map<string, ModelCheck>,
+	images: EvalImage[], models: ModelSpec[], env: Record<string, string | undefined>, checks?: Map<string, ModelCheck>, power?: string,
 ): { text: string; problems: number } {
 	const lines = [
 		checks ? 'joplin-ai-alt-text eval DRY RUN: no image is sent, nothing is written (each Ollama was asked which models it has)'
 			: 'joplin-ai-alt-text eval DRY RUN: nothing is sent, nothing is written',
 		`images: ${images.length}  models: ${models.length}`,
 	];
+	// A warning, not a problem: on battery the run still works, only its speeds are off.
+	if (power) lines.push(power);
 	let problems = 0;
 	const systems = new Map<string, { system: string; labels: string[] }>();
 	for (const m of models) {

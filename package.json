@@ -1,7 +1,6 @@
 {
   "name": "joplin-plugin-ai-alt-text",
-  "version": "0.22.0",
-  "private": true,
+  "version": "0.26.0",
   "description": "Joplin plugin: a vision model writes alt text for the images in your notes, for screen readers and semantic search.",
   "type": "module",
   "license": "MIT",
@@ -26,7 +25,9 @@
     "dist": "node scripts/build.mjs",
     "eval": "node src/eval/cli.ts",
     "search-compare": "node src/eval/searchCompare.ts",
-    "ratings": "node src/eval/ratings.ts"
+    "ratings": "node src/eval/ratings.ts",
+    "prepublish-check": "node src/prepublish.ts",
+    "prepublishOnly": "npm test && npm run typecheck && npm run dist && npm run prepublish-check"
   },
   "devDependencies": {
     "@types/node": "22.19.1",

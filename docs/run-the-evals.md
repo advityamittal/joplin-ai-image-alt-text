@@ -29,7 +29,13 @@ rating sheet's totals) into the issue or PR; nothing measured in the cloud is a 
      plugin; they can stay as they are.
    If AI search is off, the search check says so ("needs Joplin 3.7.3 or later on desktop, with AI
    features and the embeddings indexer turned on", or the index state "disabled").
-5. In the repo folder, write `models.json` (no keys in it; a key goes in an environment variable
+5. **Plug the Mac in and turn Low Power Mode off** (System Settings > Battery) for the whole
+   sitting. On the author's Mac (M3, 2026-12-13) a bare Ollama call took about 20-25 s per image
+   on battery with Low Power Mode on, against about 8 s plugged in. Both `npm run eval` runs
+   print a `power:` line (read with `pmset`; nothing is changed); if it says ON BATTERY or Low
+   Power Mode ON, the speeds in that summary are not comparable with a plugged-in run. Quit other
+   heavy jobs too (a training run, a big build).
+6. In the repo folder, write `models.json` (no keys in it; a key goes in an environment variable
    named by `apiKeyEnv`):
 
        [
@@ -67,7 +73,8 @@ Where that is, from Joplin's source: the plugin data folder is
 `~/.config/joplin-desktop` for the default profile and `~/.config/joplin-desktop/profile-<id>`
 for any other profile, such as a test profile (the folder name `joplin-desktop` is the desktop
 app's name; confirm it on first install). To see the profile folder in Joplin: Tools > Options >
-General, which says "Notes and settings are stored in: ...".
+General, which says "Notes and settings are stored in: ...". If you started Joplin with
+`--profile <folder>` (a separate test profile), the profile folder is that folder.
 
 ## 3. Search check — BEFORE
 Same note open: command palette > **AI Alt Text: run search check (developer)**. It records, per
@@ -111,7 +118,8 @@ Then the real run:
 (add `--max-side N` if the export message did; `--only qwen-3b` runs one model). It writes
 `eval-out/proposals-<label>.jsonl` as it goes (stop and re-run to resume), then
 `eval-out/rating-sheet.csv` (shuffled, no model names) and `eval-out/rating-key.csv`, and prints a
-summary (coverage, errors, speed). **Copy that printed block.**
+summary (coverage, errors, speed, and the `power:` line read at the start and the end of the run).
+**Copy that printed block.**
 
 **Rate before you describe anything in Joplin.** Fill in `rating-sheet.csv` without opening
 `rating-key.csv`. Doing it now keeps it blind: once you have seen the plugin's previews in step 5
@@ -156,7 +164,7 @@ were in the top 5, before and after, and how many targets moved up or down. It s
 NOT FINAL while the indexer really hasn't caught up. **Copy the printed block.**
 
 ## 7. What to paste back
-1. The `npm run eval` summary block and the `npm run ratings` block (step 4).
+1. The `npm run eval` summary block (with its `power:` line) and the `npm run ratings` block (step 4).
 2. The `npm run search-compare` block (step 6), only once it no longer says NOT FINAL.
 3. How many proposals you unticked or edited in step 5, and the model you used there.
 4. Anything that failed: the exact message.

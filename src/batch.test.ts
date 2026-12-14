@@ -14,6 +14,8 @@ const jpg = (rid: string) => ({ id: rid, title: `${rid.slice(0, 3)}.jpg`, mime: 
 const ready = { 'aiAltText.model': 'some-vision-model' };
 const echo: Describer = async (_ctx, image) => `Photo ${image.resourceId.slice(0, 1)}`;
 const save = (fields: Record<string, string>) => ({ id: SAVE, formData: { [FORM]: fields } });
+/** The previews the batch showed (the dialog also shows "Describing..." views and a summary, v0.20.1). */
+const previews = (state: { dialogs: { html: string[] } }) => state.dialogs.html.filter(h => h.includes('class="ai-alt-row"'));
 
 function notebook(notes: FakeNote[], extra: Record<string, unknown> = {}) {
 	return fakeJoplin({
@@ -91,7 +93,7 @@ test('the pre-scan check: a passing model runs as before; an odd answer from the
 		const { api, state } = notebook(trips(), { dialogResponses: [{ id: SKIP }, { id: SKIP }] });
 		const r = await runDescribeMany(api, 'f1', { describer: echo, checkModel });
 		assert.equal(r.notesWithWork, 2);
-		assert.equal(state.dialogs.html.length, 2);
+		assert.equal(previews(state).length, 2);
 		assert.match(r.message, /Skipped 2 note\(s\)\. Done\./);
 	}
 	assert.equal(asked, 2);
@@ -110,10 +112,18 @@ test('a bug in the check itself (not a model answer) is reported, not swallowed'
 test('one preview per note with progress; Save writes, Skip does not; summary counts', async () => {
 	const { api, state } = notebook(trips(), { dialogResponses: [save({ 'accept-0': 'on', 'alt-0': 'A misty lake' }), { id: SKIP }] });
 	const r = await runDescribeMany(api, undefined, { describer: echo });
-	assert.equal(state.dialogs.html.length, 2);
-	assert.match(state.dialogs.html[0], /Note 1 of 2 in notebook &quot;Trips&quot;/);
-	assert.match(state.dialogs.html[1], /Note 2 of 2/);
-	assert.deepEqual(state.dialogs.buttons[0].map(b => b.id), [SAVE, SKIP, STOP]);
+	const shown = previews(state);
+	assert.equal(shown.length, 2);
+	assert.match(shown[0], /Note 1 of 2 in notebook &quot;Trips&quot;/);
+	assert.match(shown[1], /Note 2 of 2/);
+	// v0.20.1: one dialog for the batch: "Describing..." (Stop) -> preview -> "Describing..." -> preview. The last
+	// button press closed it, so the summary goes to index.ts's message box as before (shown is not set).
+	assert.deepEqual(state.dialogs.buttons.map(b => b.map(x => x.title).join('/')),
+		['Stop', 'Save and next/Skip this note/Stop', 'Stop', 'Save and next/Skip this note/Stop']);
+	assert.match(state.dialogs.html[0], /Note 1 of 2 in notebook &quot;Trips&quot;.*Describing 1 image\(s\) with <b>some-vision-model<\/b>/s);
+	assert.match(state.dialogs.html[2], /Note 2 of 2.*Describing 2 image\(s\)/s);
+	assert.notEqual(r.shown, true);
+	assert.deepEqual(state.dialogs.created, ['aiAltTextPreview']);
 	assert.equal(state.puts.length, 1);
 	assert.equal(state.notes[0].body, `Day 1\n![A misty lake](:/${A})`);
 	assert.equal(state.notes[3].body, `![](:/${C}) and ![IMG_4.jpg](:/${D})`);
@@ -127,10 +137,12 @@ test('Escape stops the batch: Stop is the one dismiss button and no button is a 
 	// Joplin sends formData with every button, so Stop arrives with the ticked rows too.
 	const { api, state } = notebook(trips(), { dialogResponses: [{ id: STOP, formData: { [FORM]: { 'accept-0': 'on', 'alt-0': 'A misty lake' } } }] });
 	const r = await runDescribeMany(api, undefined, { describer: echo });
-	const ids = state.dialogs.buttons[0].map(b => b.id);
+	const ids = state.dialogs.buttons.find(b => b.length === 3)!.map(b => b.id);
 	assert.deepEqual(ids.filter(id => ['cancel', 'no', 'reject'].includes(id)), [STOP]);
 	assert.deepEqual(ids.filter(id => ['ok', 'yes', 'confirm', 'submit'].includes(id)), []);
 	assert.ok(ids.includes(SAVE));
+	// v0.20.1: the "Describing..." view's only button is Stop, so Escape stops there too
+	assert.deepEqual(state.dialogs.buttons[0], [{ id: STOP, title: 'Stop' }]);
 	assert.equal(state.puts.length, 0);
 	assert.equal(r.stoppedAt, 1);
 });
@@ -149,7 +161,7 @@ test('Stop ends the batch, and a second run resumes with what is left', async ()
 	assert.match(third.message, /^No images in notebook "Trips" need alt text \(4 note\(s\) checked\)\./);
 });
 
-test('a model that cannot be reached stops the whole batch before any dialog', async () => {
+test('a model that cannot be reached stops the whole batch at the first note, and says so in the open dialog', async () => {
 	let calls = 0;
 	const down: Describer = async () => { calls++; throw new VisionError('network', 'Could not reach Ollama at http://localhost:11434. Is Ollama running?'); };
 	const { api, state } = notebook(trips());
@@ -157,7 +169,10 @@ test('a model that cannot be reached stops the whole batch before any dialog', a
 	assert.equal(calls, 1);
 	assert.equal(r.stoppedAt, 1);
 	assert.match(r.message, /Stopped at note 1 of 3: Could not reach Ollama/);
-	assert.equal(state.dialogs.created.length, 0);
+	// v0.20.1: the dialog was open on "Describing..."; it now shows why the run stopped (Close), no preview
+	assert.equal(previews(state).length, 0);
+	assert.match(state.dialogs.html[state.dialogs.html.length - 1], /Stopped at note 1 of 3: Could not reach Ollama/);
+	assert.equal(r.shown, true);
 	assert.equal(state.puts.length, 0);
 });
 
@@ -176,4 +191,38 @@ test('a note edited during its review is counted, not overwritten, and the batch
 test('settings problems and no selected notebook are reported first', async () => {
 	assert.match((await runDescribeMany(fakeJoplin().api, null)).message, /can't run yet/);
 	assert.equal((await runDescribeMany(fakeJoplin({ settings: ready }).api, undefined)).message, 'Select a notebook first.');
+});
+
+test('v0.20.1: Stop while the model works ends the batch, writes nothing, and no preview follows', async () => {
+	const { api, state } = notebook(trips(), { cancelWhileWorking: true, dialogResponses: [save({ 'accept-0': 'on', 'alt-0': 'Lake' })] });
+	const r = await runDescribeMany(api, 'f1', { describer: echo });
+	assert.equal(r.stoppedAt, 1);
+	assert.match(r.message, /Stopped at note 1 of 2; run it again to continue\./);
+	assert.equal(state.puts.length, 0);
+	assert.equal(previews(state).length, 0);
+	assert.notEqual(r.shown, true); // the dialog is closed, so index.ts shows the message box
+});
+
+test('v0.20.1: a note that gets no proposal moves straight on to the next "Describing..." view', async () => {
+	const firstFails: Describer = async (ctx, image) => {
+		if (image.resourceId === A) throw new VisionError('model', 'The model answered with nothing.');
+		return echo(ctx, image);
+	};
+	const { api, state } = notebook(trips(), { dialogResponses: [{ id: SKIP }] });
+	const r = await runDescribeMany(api, 'f1', { describer: firstFails });
+	assert.deepEqual(state.dialogs.buttons.map(b => b.map(x => x.title).join('/')), ['Stop', 'Stop', 'Save and next/Skip this note/Stop']);
+	assert.equal(previews(state).length, 1);
+	assert.equal(r.reviewed, 1);
+});
+
+test('v0.20.1: when the last notes get no proposal, the summary is shown in the still-open dialog (Close)', async () => {
+	const lastFails: Describer = async (ctx, image) => {
+		if (image.resourceId !== A) throw new VisionError('model', 'The model answered with nothing.');
+		return echo(ctx, image);
+	};
+	const { api, state } = notebook(trips(), { dialogResponses: [{ id: SKIP }, { id: 'cancel' }] });
+	const r = await runDescribeMany(api, 'f1', { describer: lastFails });
+	assert.deepEqual(state.dialogs.buttons.map(b => b.map(x => x.title).join('/')), ['Stop', 'Save and next/Skip this note/Stop', 'Stop', 'Close']);
+	assert.match(state.dialogs.html[3], /Skipped 1 note\(s\)\. Done\./);
+	assert.equal(r.shown, true);
 });

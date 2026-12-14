@@ -56,7 +56,7 @@ test('scanNotes reports 0, 1, 2, ... before each note', async () => {
 	assert.deepEqual(seen, [0, 1, 2, 3]);
 });
 
-test('a notebook batch shows the scan start and one toast per note it describes', async () => {
+test('v0.23.1: a notebook batch shows the scan toast (before any dialog) and no toast while its dialog is open', async () => {
 	const notes: FakeNote[] = Array.from({ length: SCAN_TOAST_MIN }, (_, i) => ({ id: `n${i}`, parent_id: 'f1', title: `t${i}`, body: i === 3 ? `![](:/${A})` : 'text' }));
 	const { api, state } = fakeJoplin({
 		settings: ready, notes, folders: [{ id: 'f1', title: 'Trips' }],
@@ -66,16 +66,18 @@ test('a notebook batch shows the scan start and one toast per note it describes'
 	assert.match(r.message, /Saved alt text for 0 image\(s\)/); // the fake dialog answers Cancel = Stop
 	assert.deepEqual(state.toasts.map(x => x.message), [
 		`AI Alt Text: checking ${SCAN_TOAST_MIN} notes in notebook "Trips" for images that need alt text...`,
-		'AI Alt Text: note 1 of 1, describing 1 image(s) with some-vision-model...',
 	]);
+	// Joplin opens plugin dialogs with showModal(): a toast sent now would sit under the dialog's backdrop.
+	assert.deepEqual(state.toastsUnderDialog, []);
 });
 
-test('the one-note command shows one toast before asking the model', async () => {
+test('v0.23.1: the one-note command shows no toast: its dialog opens at once and says "Describing..." itself', async () => {
 	const { api, state } = fakeJoplin({
 		settings: ready,
 		note: { id: 'n', title: 'Lake', body: `![](:/${A})` },
 		resources: { [A]: { id: A, title: 'IMG_1.jpg', mime: 'image/jpeg' } },
 	});
 	await runDescribeNote(api, { describer: echo });
-	assert.deepEqual(state.toasts.map(x => x.message), ['AI Alt Text: describing 1 image(s) in "Lake" with some-vision-model...']);
+	assert.deepEqual(state.toasts, []);
+	assert.match(state.dialogs.html[0], /Describing 1 image/);
 });

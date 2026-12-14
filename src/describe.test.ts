@@ -138,9 +138,12 @@ test('no key press can save the preview: Escape is Cancel, and Enter presses not
 	const body = `![](:/${A})`;
 	const { api, state } = setup(body, { dialogResponse: { id: 'cancel', formData: { [FORM]: { 'accept-0': 'on', 'alt-0': 'A lake' } } } });
 	const r = await runDescribeNote(api, { describer: echo });
-	const buttons = state.dialogs.buttons[0];
-	assert.equal(pressed(buttons, ['cancel', 'no', 'reject']), 'cancel');
-	assert.equal(pressed(buttons, ['ok', 'yes', 'confirm', 'submit']), undefined);
+	// v0.20.1: every view the dialog shows (v0.20.0's "Describing..." view, then the preview) is checked.
+	assert.equal(state.dialogs.buttons.length, 2);
+	for (const buttons of state.dialogs.buttons) {
+		assert.equal(pressed(buttons, ['cancel', 'no', 'reject']), 'cancel');
+		assert.equal(pressed(buttons, ['ok', 'yes', 'confirm', 'submit']), undefined);
+	}
 	assert.equal(r.saved, 0);
 	assert.equal(state.puts.length, 0);
 });
@@ -186,7 +189,7 @@ test('v0.20.0: Cancel while the model is still working writes nothing and shows 
 	assert.match(state.dialogs.html[0], /Describing 1 image/);
 });
 
-test('v0.22.0: the dialog fits its content while working, and is 90vw x 80vh only for the preview; works without setFitToContent', async () => {
+test('v0.22.0: the dialog fits its content while working, and is big only for the preview; works without setFitToContent', async () => {
 	const calls: unknown[] = [];
 	const { api } = setup(`![](:/${A})`, { dialogResponse: { id: SAVE, formData: { [FORM]: { 'accept-0': 'on', 'alt-0': 'x' } } } });
 	(api.views.dialogs as any).setFitToContent = async (h: string, v: boolean) => { calls.push([h, v]); return v; };
