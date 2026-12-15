@@ -1,6 +1,10 @@
 # AI Alt Text for Joplin
 
-Images in your notes are invisible to screen readers and to search. A pasted screenshot gets its file name as alt text ("Screenshot 2025-08-11 at 4.12.20 PM.png") and nothing else. This plugin has a vision model describe each image in one short sentence, shows you the proposal, and writes it into the note as alt text when you press Save. Screen readers can then read the image, and Joplin's search (including its AI semantic search) can find the note by what's in the picture.
+AI Alt Text uses a vision model on your own computer to write alt text for the images in your notes: one image, every image in a note, a whole notebook, or all your notes at once.
+
+Notes fill up with screenshots, web clippings, whiteboard photos and scanned receipts, and Joplin can't see inside any of them. A pasted screenshot gets its file name as alt text ("Screenshot 2025-08-11 at 4.12.20 PM.png") and nothing else, so search can't find it and a screen reader can't read it. A one-sentence description in the alt text fixes both: screen readers read it out, and Joplin's search (including its AI semantic search) finds the note by what's in the picture.
+
+You review every description before it's saved. Nothing in a note changes until you press Save.
 
 It implements an idea from Joplin's own GSoC 2026 ideas list ("Automatically label images using AI").
 
@@ -27,6 +31,9 @@ The plugin loads the model as soon as Joplin starts and keeps it loaded for 30 m
 
 ## Requirements
 Joplin desktop 3.2 or later. Ollama (0.6.4 or later reports whether a model reads images), or any OpenAI-compatible vision API.
+
+## How this was built
+Built with help from an AI coding assistant. I reviewed the changes and tested the plugin in Joplin myself.
 
 ## Development
 TypeScript; `npm ci`, `npm test` (160 tests against a stand-in for Joplin's API and a mock model server), `npm run dist` builds `publish/*.jpl`. Development notes ([`docs/development.md`](docs/development.md)), the first-install checklist and the evaluation method (blind-rated quality + a before/after semantic-search check) are in [`docs/`](docs/). Changes are made through pull requests, one per release.
