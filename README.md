@@ -1,6 +1,10 @@
 # AI Alt Text for Joplin
 
-Images in your notes are invisible to screen readers and to search. A pasted screenshot gets its file name as alt text ("Screenshot 2025-08-11 at 4.12.20 PM.png") and nothing else. This plugin has a vision model describe each image in one short sentence, shows you the proposal, and writes it into the note as alt text when you press Save. Screen readers can then read the image, and Joplin's search (including its AI semantic search) can find the note by what's in the picture.
+AI Alt Text uses a vision model on your own computer to write alt text for the images in your notes: one image, every image in a note, a whole notebook, or all your notes at once.
+
+Notes fill up with screenshots, web clippings, whiteboard photos and scanned receipts, and Joplin can't see inside any of them. A pasted screenshot gets its file name as alt text ("Screenshot 2025-08-11 at 4.12.20 PM.png") and nothing else, so search can't find it and a screen reader can't read it. A one-sentence description in the alt text fixes both: screen readers read it out, and Joplin's search (including its AI semantic search) finds the note by what's in the picture.
+
+You review every description before it's saved. Nothing in a note changes until you press Save.
 
 It implements an idea from Joplin's own GSoC 2026 ideas list ("Automatically label images using AI").
 
