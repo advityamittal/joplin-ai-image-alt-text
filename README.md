@@ -33,6 +33,6 @@ The plugin loads the model as soon as Joplin starts and keeps it loaded for 30 m
 Joplin desktop 3.2 or later. Ollama (0.6.4 or later reports whether a model reads images), or any OpenAI-compatible vision API.
 
 ## Development
-TypeScript; `npm ci`, `npm test` (160 tests against a stand-in for Joplin's API and a mock model server), `npm run dist` builds `publish/*.jpl`. Development notes ([`docs/development.md`](docs/development.md)), the first-install checklist and the evaluation method (blind-rated quality + a before/after semantic-search check) are in [`docs/`](docs/). Changes are made through pull requests, one per release.
+TypeScript; `npm ci`, `npm test` (184 tests against a stand-in for Joplin's API and a mock model server), `npm run dist` builds `publish/*.jpl`. Development notes ([`docs/development.md`](docs/development.md)), the first-install checklist and the evaluation method (blind-rated quality + a before/after semantic-search check) are in [`docs/`](docs/). Changes are made through pull requests, one per release.
 
 MIT licence.

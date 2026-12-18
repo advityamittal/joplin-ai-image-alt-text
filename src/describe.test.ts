@@ -189,6 +189,35 @@ test('v0.20.0: Cancel while the model is still working writes nothing and shows 
 	assert.match(state.dialogs.html[0], /Describing 1 image/);
 });
 
+test('v0.26.2: a big preview scrolls itself (Joplin\'s dialog page has html { overflow: hidden }); a fit-to-content one is unchanged', async () => {
+	const refs = findResourceImages(`![](:/${A}) ![](:/${B}) ![](:/${C})`);
+	const proposals = refs.map((ref, i) => ({ ref, resourceId: ref.resourceId, resourceTitle: `img${i}.png`, oldAlt: '', alt: `alt ${i}` }));
+	const scroll = 'height:100vh;overflow-y:auto;box-sizing:border-box;';
+	assert.match(previewHtml('T', proposals, 120, 'Note 1 of 2', true), /^<form name="aiAltText" style="height:100vh;overflow-y:auto;box-sizing:border-box;min-width:min\(560px,85vw\)">/);
+	assert.match(previewHtml('T', proposals, 120), /^<form name="aiAltText" style="min-width:min\(560px,85vw\)">/);
+	const save = { dialogResponse: { id: SAVE, formData: { [FORM]: { 'accept-0': 'on', 'alt-0': 'x' } } } };
+	// Joplin with setFitToContent: the preview is big, so it scrolls.
+	const big = setup(`![](:/${A}) ![](:/${B})`, save);
+	(big.api.views.dialogs as any).setFitToContent = async (_h: string, v: boolean) => v;
+	await runDescribeNote(big.api, { describer: echo });
+	assert.ok(big.state.dialogs.html.at(-1)!.includes(scroll));
+	assert.ok(!big.state.dialogs.html[0].includes('overflow'), 'the working view stays as it was');
+	// Without setFitToContent, or when it throws, Joplin sizes the dialog from the content: no 100vh form.
+	for (const fit of [undefined, async () => { throw new Error('Not supported'); }]) {
+		const small = setup(`![](:/${A}) ![](:/${B})`, save);
+		if (fit) (small.api.views.dialogs as any).setFitToContent = fit;
+		await runDescribeNote(small.api, { describer: echo });
+		assert.match(small.state.dialogs.html.at(-1)!, /Alt text for/);
+		assert.ok(!small.state.dialogs.html.at(-1)!.includes('overflow'));
+	}
+	// The notebook batch's preview too.
+	const { BatchDialog } = await import('./preview.ts');
+	const b = setup('', { dialogResponse: { id: 'skip' } });
+	(b.api.views.dialogs as any).setFitToContent = async (_h: string, v: boolean) => v;
+	await (await BatchDialog.create(b.api)).review('T', proposals, 120, 'Note 1 of 2');
+	assert.ok(b.state.dialogs.html.at(-1)!.includes(scroll));
+});
+
 test('v0.22.0: the dialog fits its content while working, and is big only for the preview; works without setFitToContent', async () => {
 	const calls: unknown[] = [];
 	const { api } = setup(`![](:/${A})`, { dialogResponse: { id: SAVE, formData: { [FORM]: { 'accept-0': 'on', 'alt-0': 'x' } } } });

@@ -22,7 +22,16 @@ export function escapeHtml(s: string): string {
 }
 
 /** `progress` (batch runs): a line such as "Note 3 of 41" shown above the note title. */
-export function previewHtml(noteTitle: string, proposals: Proposal[], maxChars: number, progress?: string): string {
+/**
+ * `fill` (v0.26.2): the dialog was made big (sizeDialog returned true), so the form fills the dialog's
+ * frame and scrolls itself. Joplin's plugin dialog page sets `html { overflow: hidden }`
+ * (services/plugins/UserWebviewIndex.html, v3.7.24), so a preview taller than the frame could not be
+ * scrolled with the mouse or trackpad: with two images the second text box was cut off at the bottom
+ * (smoke test, 2026-12-15) and with three or more the later ones were out of reach while their "Use"
+ * boxes stayed ticked. Off for fit-to-content dialogs (a Joplin without setFitToContent), where Joplin
+ * sizes the frame from the content and a 100vh form would size itself from the frame.
+ */
+export function previewHtml(noteTitle: string, proposals: Proposal[], maxChars: number, progress?: string, fill = false): string {
 	// v0.20.0: one image per block, stacked top to bottom (thumbnail, current alt text, Use, a full-width
 	// text box). Until v0.19.1 each image was one 3-column table row with a 48-column textarea last; on
 	// Joplin 3.7.24 (macOS) the fit-to-content dialog came out ~340 px wide and the third column, the
@@ -43,7 +52,8 @@ export function previewHtml(noteTitle: string, proposals: Proposal[], maxChars: 
 			`<div style="margin-top:4px"><small>Now:</small> ${old}</div>${proposal}</div>`;
 	}).join('');
 	const head = progress ? `<p><small>${escapeHtml(progress)}</small></p>` : '';
-	return `<form name="${FORM}" style="min-width:min(560px,85vw)">${head}<h3>Alt text for ${escapeHtml(noteTitle)}</h3>` +
+	const scroll = fill ? 'height:100vh;overflow-y:auto;box-sizing:border-box;' : '';
+	return `<form name="${FORM}" style="${scroll}min-width:min(560px,85vw)">${head}<h3>Alt text for ${escapeHtml(noteTitle)}</h3>` +
 		`<p>${usable} of ${proposals.length} image(s) have a proposal. Edit or untick any before saving. Nothing changes until you press Save.</p>` +
 		`${rows}</form>`;
 }
@@ -87,13 +97,18 @@ const handles = new WeakMap<object, string>();
  * the "Describing...", error and summary views fit their content again (a one-line error in a 90% box looked
  * empty). setFitToContent is in Joplin's plugin API (JoplinViewsDialogs.ts, laurent22/joplin 24c86e8); a Joplin
  * without it keeps fit-to-content, where the stacked layout still shows the text box.
+ * Returns true when the dialog is now big (v0.26.2: then the preview scrolls itself, see previewHtml).
  */
-async function sizeDialog(api: JoplinApi, handle: string, big: boolean): Promise<void> {
+async function sizeDialog(api: JoplinApi, handle: string, big: boolean): Promise<boolean> {
 	try {
-		if (typeof api.views.dialogs.setFitToContent === 'function') await api.views.dialogs.setFitToContent(handle, !big);
+		if (typeof api.views.dialogs.setFitToContent === 'function') {
+			await api.views.dialogs.setFitToContent(handle, !big);
+			return big;
+		}
 	} catch {
 		/* sizing is a courtesy */
 	}
+	return false;
 }
 
 /** The one preview dialog, created on first use and reused (Joplin refuses a second view with the same id). */
@@ -123,8 +138,8 @@ export type BatchAction = 'save' | 'skip' | 'stop';
  */
 export async function reviewInBatch(api: JoplinApi, noteTitle: string, proposals: Proposal[], maxChars: number, progress: string): Promise<{ action: BatchAction; changes: { ref: ImageRef; alt: string }[] }> {
 	const handle = await dialog(api);
-	await sizeDialog(api, handle, true);
-	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars, progress));
+	const fill = await sizeDialog(api, handle, true);
+	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars, progress, fill));
 	await api.views.dialogs.setButtons(handle, [{ id: SAVE, title: 'Save and next' }, { id: SKIP, title: 'Skip this note' }, { id: STOP, title: 'Stop' }]);
 	const result = await api.views.dialogs.open(handle);
 	if (result?.id === SAVE) return { action: 'save', changes: changesFromForm(proposals, result.formData) };
@@ -205,8 +220,8 @@ export class BatchDialog {
 	/** The note's preview in the open dialog; waits for the user's button. */
 	async review(noteTitle: string, proposals: Proposal[], maxChars: number, progress: string): Promise<{ action: BatchAction; changes: { ref: ImageRef; alt: string }[] }> {
 		this.stopClock();
-		await sizeDialog(this.api, this.handle, true);
-		await this.api.views.dialogs.setHtml(this.handle, previewHtml(noteTitle, proposals, maxChars, progress));
+		const fill = await sizeDialog(this.api, this.handle, true);
+		await this.api.views.dialogs.setHtml(this.handle, previewHtml(noteTitle, proposals, maxChars, progress, fill));
 		await this.api.views.dialogs.setButtons(this.handle, [{ id: SAVE, title: 'Save and next' }, { id: SKIP, title: 'Skip this note' }, { id: STOP, title: 'Stop' }]);
 		this.ensureOpen();
 		const result = await this.pending;
@@ -282,8 +297,8 @@ export async function reviewLive(api: JoplinApi, noteTitle: string, images: numb
 		await pending;
 		return { kind: 'nothing', proposals, reasons };
 	}
-	await sizeDialog(api, handle, true);
-	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars));
+	const fill = await sizeDialog(api, handle, true);
+	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars, undefined, fill));
 	await api.views.dialogs.setButtons(handle, [{ id: SAVE, title: 'Save' }, { id: 'cancel', title: 'Cancel' }]);
 	const result = await pending;
 	if (!result || result.id !== SAVE) return { kind: 'cancelled', proposals };
@@ -293,8 +308,8 @@ export async function reviewLive(api: JoplinApi, noteTitle: string, images: numb
 /** Shows the preview and returns the confirmed changes, or null if the user cancelled. */
 export async function showPreview(api: JoplinApi, noteTitle: string, proposals: Proposal[], maxChars: number): Promise<{ ref: ImageRef; alt: string }[] | null> {
 	const handle = await dialog(api);
-	await sizeDialog(api, handle, true);
-	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars));
+	const fill = await sizeDialog(api, handle, true);
+	await api.views.dialogs.setHtml(handle, previewHtml(noteTitle, proposals, maxChars, undefined, fill));
 	await api.views.dialogs.setButtons(handle, [{ id: SAVE, title: 'Save' }, { id: 'cancel', title: 'Cancel' }]);
 	const result = await api.views.dialogs.open(handle);
 	if (!result || result.id !== SAVE) return null;
