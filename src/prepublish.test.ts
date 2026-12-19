@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { create } from 'tar';
-import { CATALOGUE, REGISTRY, catalogueState, jplManifest, npmState, prepublishCheck, publishProblems, type Fetcher } from './prepublish.ts';
+import { create, list } from 'tar';
+import { CATALOGUE, JPL_MTIME, REGISTRY, catalogueState, jplManifest, npmState, packJpl, prepublishCheck, publishProblems, type Fetcher } from './prepublish.ts';
 
 const repo = (p: string) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 const manifest = JSON.parse(readFileSync(repo('src/manifest.json'), 'utf8')) as Record<string, unknown>;
@@ -41,6 +41,29 @@ test('publish/ as the build makes it passes, and the .jpl manifest is read from 
 	const pub = await makePublish(tmp());
 	assert.deepEqual(await publishProblems(pub, VERSION), []);
 	assert.equal((await jplManifest(join(pub, `${ID}.jpl`)))?.version, VERSION);
+});
+
+test('packJpl: the same files give the same bytes, whatever their time stamps and modes', async () => {
+	const pack = async (mode: number, when: Date) => {
+		const dist = join(tmp(), 'dist');
+		mkdirSync(dist);
+		writeFileSync(join(dist, 'manifest.json'), JSON.stringify({ id: ID, version: VERSION }));
+		writeFileSync(join(dist, 'index.js'), 'module.exports = {};\n');
+		for (const name of ['index.js', 'manifest.json']) {
+			chmodSync(join(dist, name), mode);
+			utimesSync(join(dist, name), when, when);
+		}
+		const jpl = join(dist, '..', 'a.jpl');
+		await packJpl(dist, jpl);
+		return jpl;
+	};
+	const a = await pack(0o600, new Date('2026-01-01T00:00:00Z'));
+	const b = await pack(0o664, new Date('2026-12-15T12:00:00Z'));
+	assert.ok(readFileSync(a).equals(readFileSync(b)));
+	const entries: string[] = [];
+	await list({ file: a, onEntry: (e) => { entries.push(`${e.path} ${(e.mode ?? 0).toString(8)} ${e.mtime?.toISOString()}`); } });
+	assert.deepEqual(entries, ['index.js', 'manifest.json'].map(n => `${n} 644 ${JPL_MTIME.toISOString()}`));
+	assert.equal((await jplManifest(a))?.version, VERSION);
 });
 
 test('publish/ problems: stale archive, stale json, wrong hash, two archives, no folder', async () => {
