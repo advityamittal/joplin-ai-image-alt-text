@@ -13,9 +13,9 @@
 // Why a tool and not a habit: until now each pre-publish check was redone by hand (12-13, three
 // times). Design decision, 2026-12-14; reversible (remove "prepublishOnly" from package.json).
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { list } from 'tar';
+import { create, list } from 'tar';
 import { storeProblems } from './storeRules.ts';
 
 type Json = Record<string, unknown>;
@@ -53,17 +53,28 @@ export async function publishProblems(dir: string, version: string, readJpl = jp
 	return out;
 }
 
+/** Every .jpl entry gets this time stamp, so the archive doesn't change with the build time. */
+export const JPL_MTIME = new Date('2000-01-01T00:00:00Z');
+
+/** Packs the files in `dir` into the .jpl at `file`: sorted names, mode 0644, fixed time stamp.
+ * The same files always give the same bytes, so the same code gives the same _publish_hash on
+ * any machine (a published .jpl can be checked against a build of its tag). */
+export async function packJpl(dir: string, file: string): Promise<void> {
+	const names = readdirSync(dir).sort();
+	for (const name of names) {
+		if (!statSync(join(dir, name)).isFile()) throw new Error(`${dir}/${name} is not a file`);
+		chmodSync(join(dir, name), 0o644);
+	}
+	await create({ file, cwd: dir, portable: true, strict: true, mtime: JPL_MTIME }, names);
+}
+
 /** The manifest.json inside a .jpl (a tar archive), or null. */
 export async function jplManifest(path: string): Promise<Json | null> {
 	let text: string | null = null;
-	const chunks: Buffer[] = [];
 	await list({
 		file: path,
-		onReadEntry: (entry) => {
-			if (entry.path.replace(/^\.\//, '') === 'manifest.json') {
-				entry.on('data', (c: Buffer) => chunks.push(c));
-				entry.on('end', () => { text = Buffer.concat(chunks).toString('utf8'); });
-			} else entry.resume();
+		onEntry: async (entry) => {
+			if (entry.path.replace(/^\.\//, '') === 'manifest.json') text = await entry.text();
 		},
 	});
 	return text ? JSON.parse(text) as Json : null;
