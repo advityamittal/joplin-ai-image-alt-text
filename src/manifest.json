@@ -2,7 +2,7 @@
 	"manifest_version": 1,
 	"id": "io.github.advityamittal.ai-alt-text",
 	"app_min_version": "3.2",
-	"version": "0.26.3",
+	"version": "0.26.4",
 	"name": "AI Alt Text",
 	"description": "A vision model you choose writes alt text for the images in your notes, so screen readers can describe them and semantic search can find them.",
 	"author": "Advitya Mittal",
