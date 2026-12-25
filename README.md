@@ -26,6 +26,9 @@ Images go only to a model you choose. The default is **Ollama on your own comput
 
 If Ollama isn't running, the plugin says so at once and how to start it; nothing is sent or changed.
 
+## Updating
+Joplin doesn't update plugins on its own. Open **Settings → Plugins**, press **Update** next to AI Alt Text if it's there, then restart Joplin. If you're on 0.26.1, do update: its preview couldn't scroll when a note had two or more images.
+
 ## Speed
 The plugin loads the model as soon as Joplin starts and keeps it loaded for 30 minutes after use (both are settings), so the first description doesn't wait for a load. With the model loaded, `qwen2.5vl:3b` took about **8 s per image** on a MacBook Air M3 (plugged in). Low Power Mode or battery saving can make it about 3× slower. While it works, the dialog shows a running clock and how long images usually take on your computer.
 
